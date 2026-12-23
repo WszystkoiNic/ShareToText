@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">ShareToText</string>
+    <string name="reading">Reading text…</string>
+    <string name="no_text">No text found in this image</string>
+    <string name="error_image">This image can\'t be opened</string>
+    <string name="error_ocr">Something went wrong while reading the text</string>
+    <string name="copy">Copy</string>
+    <string name="share">Share</string>
+    <string name="close">Close</string>
+    <string name="copied">Text copied</string>
+</resources>
