@@ -1,0 +1,352 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// PP-OCR pipeline: text detection -> straightened line crops -> CTC recognition.
+#include "ocr.h"
+
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <cmath>
+#include <future>
+#include <memory>
+
+#include "geometry.h"
+#include "net.h"
+
+namespace ocr {
+namespace {
+
+// Long side of the image as seen by the detector. Smaller is faster but loses small print.
+constexpr float DETECTOR_LONG_SIDE = 2240;
+// Long screenshots are not squeezed below this width.
+constexpr float DETECTOR_MIN_SHORT_SIDE = 995;
+constexpr int DETECTOR_STRIDE = 32;
+// Thinner images hold no readable text, but padded to the detector's stride they could take a huge amount of memory.
+constexpr int MIN_IMAGE_SIDE = 16;
+constexpr int TILE_OVERLAP = 192;
+
+constexpr int LINE_HEIGHT = 48;
+constexpr int MAX_LINE_WIDTH = 3200;
+// Unsure lines are read again stretched: condensed letters need more recognition steps.
+constexpr float RETRY_BELOW = 0.93f;
+constexpr float RETRY_STRETCH = 1.5f;
+
+// Icons and textures tend to be read as one to three unsure letters, so short text has to be surer.
+// On the test images these limits drop all such noise and practically no real text.
+constexpr float MIN_CONFIDENCE = 0.5f;
+constexpr float MIN_CONFIDENCE_SHORT = 0.9f;
+constexpr int SHORT_TEXT = 3;
+
+double now() {
+    using namespace std::chrono;
+    return duration<double, std::milli>(steady_clock::now().time_since_epoch()).count();
+}
+
+// Models expect BGR. Transparent pixels are shown on white.
+inline void readBgr(const uint8_t* p, float weight, float* bgr) {
+    float white = 255.f - p[3];
+    bgr[0] += weight * (p[2] + white);
+    bgr[1] += weight * (p[1] + white);
+    bgr[2] += weight * (p[0] + white);
+}
+
+// Which source pixels, and how much of each, make up one target pixel when shrinking.
+struct Span {
+    int first;
+    std::vector<float> weights;
+};
+
+std::vector<Span> spans(int source, int target, int from, int count) {
+    double scale = (double)source / target;
+    std::vector<Span> result(count);
+    for (int i = 0; i < count; i++) {
+        double a = (from + i) * scale, b = std::min<double>(source, a + scale);
+        Span& span = result[i];
+        span.first = std::min(source - 1, (int)a);
+        for (int s = span.first; s < b && s < source; s++) {
+            double part = std::min(b, s + 1.0) - std::max(a, (double)s);
+            if (part > 1e-6) span.weights.push_back((float)(part / (b - a)));
+            else if (span.weights.empty()) span.first++;
+        }
+    }
+    return result;
+}
+
+// Shrinks the image to mapWidth x mapHeight and returns the tile at (x, y) as normalized detector input.
+ncnn::Mat detectorInput(const Image& image, int mapWidth, int mapHeight, int x, int y, int width, int height) {
+    static constexpr float MEAN[3] = {0.485f * 255, 0.456f * 255, 0.406f * 255};
+    static constexpr float STD[3] = {0.229f * 255, 0.224f * 255, 0.225f * 255};
+    std::vector<Span> columns = spans(image.width, mapWidth, x, width), rows = spans(image.height, mapHeight, y, height);
+    ncnn::Mat input(width, height, 3);
+    if (input.empty()) return input;
+    std::vector<float> shrunk(3 * (size_t)width), sum(3 * (size_t)width);
+    int shrunkRow = -1;
+    for (int ty = 0; ty < height; ty++) {
+        std::fill(sum.begin(), sum.end(), 0.f);
+        for (size_t i = 0; i < rows[ty].weights.size(); i++) {
+            int sy = rows[ty].first + (int)i;
+            if (sy != shrunkRow) {
+                const uint8_t* line = image.pixels + sy * image.stride;
+                for (int tx = 0; tx < width; tx++) {
+                    float bgr[3] = {0, 0, 0};
+                    const uint8_t* p = line + 4 * (size_t)columns[tx].first;
+                    for (float weight : columns[tx].weights) readBgr(p, weight, bgr), p += 4;
+                    std::copy(bgr, bgr + 3, &shrunk[3 * (size_t)tx]);
+                }
+                shrunkRow = sy;
+            }
+            float weight = rows[ty].weights[i];
+            for (size_t k = 0; k < sum.size(); k++) sum[k] += weight * shrunk[k];
+        }
+        for (int c = 0; c < 3; c++) {
+            float* out = input.channel(c).row(ty);
+            for (int tx = 0; tx < width; tx++) out[tx] = (sum[3 * (size_t)tx + c] - MEAN[c]) / STD[c];
+        }
+    }
+    return input;
+}
+
+int roundToStride(float v) {
+    return std::max(1, (int)std::lround(v / DETECTOR_STRIDE)) * DETECTOR_STRIDE;
+}
+
+// Length of equal overlapping tiles that cover `total` with as few of them as possible.
+int tileLength(int total, int longest) {
+    for (int count = 1;; count++) {
+        int length = (total + (count - 1) * TILE_OVERLAP + count - 1) / count;
+        length = (length + DETECTOR_STRIDE - 1) / DETECTOR_STRIDE * DETECTOR_STRIDE;
+        if (length <= longest) return length;
+    }
+}
+
+Status detect(const Image& image, const ncnn::Net& net, int maxTilePixels, const std::function<bool()>& isCancelled,
+              std::vector<Quad>& boxes) {
+    float longSide = std::max(image.width, image.height), shortSide = std::min(image.width, image.height);
+    float scale = std::min(1.f, std::max(DETECTOR_LONG_SIDE / longSide, DETECTOR_MIN_SHORT_SIDE / shortSide));
+    int width = roundToStride(image.width * scale), height = roundToStride(image.height * scale);
+
+    // The detector needs roughly 200 bytes of memory per pixel, so big images go through it in overlapping tiles.
+    // Tiles are joined as probability maps, not as boxes: a line that crosses a seam stays in one piece.
+    bool tall = height >= width;
+    int length = tall ? height : width, across = tall ? width : height;
+    int tile = tileLength(length, std::max(maxTilePixels / across, 2 * TILE_OVERLAP));
+    std::vector<uint8_t> map((size_t)width * height);
+    ncnn::PoolAllocator blobs, workspace;
+    for (int start = 0, done = 0; done < length;) {
+        if (isCancelled()) return Status::Cancelled;
+        start = std::min(start, length - tile);
+        int x = tall ? 0 : start, y = tall ? start : 0, w = tall ? width : tile, h = tall ? tile : height;
+        ncnn::Extractor extractor = net.create_extractor();
+        extractor.set_blob_allocator(&blobs);
+        extractor.set_workspace_allocator(&workspace);
+        ncnn::Mat output;
+        {
+            ncnn::Mat input = detectorInput(image, width, height, x, y, w, h);
+            if (input.empty() || extractor.input("in0", input) != 0) return Status::Failed;
+        }
+        if (extractor.extract("out0", output) != 0 || output.w != w || output.h != h) return Status::Failed;
+        bool last = start + tile == length;
+        int end = last ? length : start + tile - TILE_OVERLAP / 2;
+        for (int ty = tall ? done - start : 0; ty < (tall ? end - start : h); ty++) {
+            const float* from = output.channel(0).row(ty);
+            uint8_t* to = map.data() + (size_t)(y + ty) * width + x;
+            for (int tx = tall ? 0 : done - start; tx < (tall ? w : end - start); tx++) {
+                to[tx] = (uint8_t)std::lround(std::clamp(from[tx], 0.f, 1.f) * 255);
+            }
+        }
+        done = end;
+        start += tile - TILE_OVERLAP;
+    }
+
+    boxes = findTextBoxes(map, width, height);
+    float sx = (float)image.width / width, sy = (float)image.height / height;
+    for (Quad& box : boxes) {
+        for (Point& p : box.p) p = {(p.x + 0.5f) * sx - 0.5f, (p.y + 0.5f) * sy - 0.5f};
+    }
+    return Status::Ok;
+}
+
+float distance(Point a, Point b) {
+    return std::hypot(a.x - b.x, a.y - b.y);
+}
+
+void sampleBilinear(const Image& image, float x, float y, float weight, float* bgr) {
+    x = std::clamp(x, 0.f, image.width - 1.f);
+    y = std::clamp(y, 0.f, image.height - 1.f);
+    int x0 = (int)x, y0 = (int)y, x1 = std::min(x0 + 1, image.width - 1), y1 = std::min(y0 + 1, image.height - 1);
+    float fx = x - x0, fy = y - y0;
+    const uint8_t *top = image.pixels + y0 * image.stride, *bottom = image.pixels + y1 * image.stride;
+    readBgr(top + 4 * (size_t)x0, weight * (1 - fx) * (1 - fy), bgr);
+    readBgr(top + 4 * (size_t)x1, weight * fx * (1 - fy), bgr);
+    readBgr(bottom + 4 * (size_t)x0, weight * (1 - fx) * fy, bgr);
+    readBgr(bottom + 4 * (size_t)x1, weight * fx * fy, bgr);
+}
+
+// Straightens the quad into a line of the recognizer's fixed height.
+ncnn::Mat recognizerInput(const Image& image, const Quad& quad, int width, int paddedWidth) {
+    ncnn::Mat input(paddedWidth, LINE_HEIGHT, 3);
+    if (input.empty()) return input;
+    input.fill(0.f);
+    // Averaging several samples per pixel keeps thin strokes of large text.
+    int nx = std::clamp((int)std::ceil(distance(quad.p[0], quad.p[1]) / width), 1, 8);
+    int ny = std::clamp((int)std::ceil(distance(quad.p[0], quad.p[3]) / LINE_HEIGHT), 1, 8);
+    Point o = quad.p[0], u{quad.p[1].x - o.x, quad.p[1].y - o.y}, v{quad.p[3].x - o.x, quad.p[3].y - o.y};
+    float weight = 1.f / (nx * ny);
+    for (int y = 0; y < LINE_HEIGHT; y++) {
+        float* rows[3] = {input.channel(0).row(y), input.channel(1).row(y), input.channel(2).row(y)};
+        for (int x = 0; x < width; x++) {
+            float bgr[3] = {0, 0, 0};
+            for (int j = 0; j < ny; j++) {
+                float t = (y + (j + 0.5f) / ny) / LINE_HEIGHT;
+                for (int i = 0; i < nx; i++) {
+                    float s = (x + (i + 0.5f) / nx) / width;
+                    sampleBilinear(image, o.x + s * u.x + t * v.x, o.y + s * u.y + t * v.y, weight, bgr);
+                }
+            }
+            for (int c = 0; c < 3; c++) rows[c][x] = bgr[c] / 127.5f - 1;
+        }
+    }
+    return input;
+}
+
+struct Reading {
+    std::string text;
+    float confidence = 0;
+};
+
+class LineReader {
+public:
+    LineReader(const Image& image, const ncnn::Net& net, const std::vector<std::string>& classes)
+        : image(image), net(net), classes(classes) {}
+
+    // Returns false when the network fails.
+    bool read(const Quad& quad, Line& line) {
+        float width = std::max(distance(quad.p[0], quad.p[1]), distance(quad.p[3], quad.p[2]));
+        float height = std::max(distance(quad.p[0], quad.p[3]), distance(quad.p[1], quad.p[2]));
+        if (std::min(width, height) < 4) return true;
+        const Point* p = quad.p;
+        if (height < 1.5f * width) return readBest(quad, line);
+        // Vertical: could be turned either way, so read both and keep the surer one.
+        return readBest({{p[1], p[2], p[3], p[0]}}, line) && readBest({{p[3], p[0], p[1], p[2]}}, line);
+    }
+
+private:
+    bool readBest(const Quad& quad, Line& line) {
+        Reading reading, stretched;
+        if (!readOnce(quad, 1, reading)) return false;
+        if (reading.confidence < RETRY_BELOW) {
+            if (!readOnce(quad, RETRY_STRETCH, stretched)) return false;
+            if (stretched.confidence > reading.confidence) reading = std::move(stretched);
+        }
+        if (reading.confidence > line.confidence) line = {std::move(reading.text), reading.confidence, quad};
+        return true;
+    }
+
+    bool readOnce(const Quad& quad, float stretch, Reading& reading) {
+        float ratio = distance(quad.p[0], quad.p[1]) / distance(quad.p[0], quad.p[3]);
+        int width = (int)std::clamp(std::ceil(LINE_HEIGHT * ratio * stretch), 16.f, (float)MAX_LINE_WIDTH);
+        ncnn::Mat output;
+        {
+            ncnn::Mat input = recognizerInput(image, quad, width, std::max(width, LINE_HEIGHT));
+            ncnn::Extractor extractor = net.create_extractor();
+            extractor.set_blob_allocator(&blobs);
+            extractor.set_workspace_allocator(&workspace);
+            if (input.empty() || extractor.input("in0", input) != 0 || extractor.extract("out0", output) != 0) return false;
+        }
+        if (output.w != (int)classes.size()) return false;
+        // CTC: take the best class per step, merge repeats, drop blanks (class 0).
+        float sum = 0;
+        int letters = 0, previous = 0;
+        for (int step = 0; step < output.h; step++) {
+            const float* scores = output.row(step);
+            int best = (int)(std::max_element(scores, scores + output.w) - scores);
+            if (best != 0 && best != previous) {
+                reading.text += classes[best];
+                sum += scores[best];
+                letters++;
+            }
+            previous = best;
+        }
+        reading.confidence = letters ? sum / letters : 0;
+        return true;
+    }
+
+    const Image& image;
+    const ncnn::Net& net;
+    const std::vector<std::string>& classes;
+    // Declared per reader: readers run in parallel and must not wait for each other's allocations.
+    ncnn::PoolAllocator blobs, workspace;
+};
+
+// Class 0 is the CTC blank, the last one is the space.
+std::vector<std::string> parseCharset(const std::string& charset) {
+    std::vector<std::string> classes{""};
+    for (size_t start = 0; start < charset.size();) {
+        size_t end = std::min(charset.find('\n', start), charset.size());
+        classes.push_back(charset.substr(start, end - start));
+        start = end + 1;
+    }
+    classes.push_back(" ");
+    return classes;
+}
+
+bool isText(const Line& line) {
+    // Counts characters, not bytes: UTF-8 continuation bytes start with the bits 10.
+    auto letters = std::count_if(line.text.begin(), line.text.end(), [](char c) { return c != ' ' && (c & 0xC0) != 0x80; });
+    return letters > 0 && line.confidence >= (letters <= SHORT_TEXT ? MIN_CONFIDENCE_SHORT : MIN_CONFIDENCE);
+}
+
+std::unique_ptr<ncnn::Net> loadNet(const std::string& param, const uint8_t* weights, int threads) {
+    auto net = std::make_unique<ncnn::Net>();
+    net->opt.num_threads = threads;
+    if (net->load_param_mem(param.c_str()) != 0 || net->load_model(weights) == 0) return nullptr;
+    return net;
+}
+
+} // namespace
+
+Status recognize(const Image& image, const Models& models, const Options& options,
+                 const std::function<bool()>& isCancelled, std::vector<Line>& lines, Timings& timings) {
+    if (std::min(image.width, image.height) < MIN_IMAGE_SIDE) return Status::Ok;
+    double start = now();
+    // The recognizer is loaded while the detector runs.
+    auto recognizer = std::async(std::launch::async, [&] { return loadNet(models.recParam, models.recWeights, 1); });
+    std::vector<Quad> boxes;
+    {
+        auto detector = loadNet(models.detParam, models.detWeights, options.threads);
+        if (!detector) return Status::Failed;
+        Status status = detect(image, *detector, options.maxTilePixels, isCancelled, boxes);
+        if (status != Status::Ok) return status;
+    }
+    double detected = now();
+    timings.detectMs = detected - start;
+    auto net = recognizer.get();
+    if (!net) return Status::Failed;
+
+    std::vector<std::string> classes = parseCharset(models.charset);
+    std::vector<Line> found(boxes.size());
+    std::atomic<size_t> next{0};
+    std::atomic<bool> failed{false};
+    auto work = [&] {
+        LineReader reader(image, *net, classes);
+        for (size_t i; !failed && !isCancelled() && (i = next++) < boxes.size();) {
+            if (!reader.read(boxes[i], found[i])) failed = true;
+        }
+    };
+    {
+        // Futures rather than threads: an exception in a worker reaches the caller instead of ending the process.
+        std::vector<std::future<void>> workers;
+        for (int i = 0; i < options.threads; i++) workers.push_back(std::async(std::launch::async, work));
+        for (auto& worker : workers) worker.get();
+    }
+    if (isCancelled()) return Status::Cancelled;
+    if (failed) return Status::Failed;
+
+    for (Line& line : found) {
+        if (isText(line)) lines.push_back(std::move(line));
+    }
+    timings.recognizeMs = now() - detected;
+    timings.lines = (int)boxes.size();
+    return Status::Ok;
+}
+
+} // namespace ocr

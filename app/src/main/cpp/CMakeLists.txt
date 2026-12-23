@@ -1,0 +1,68 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# On Android this builds libocr.so. On a PC the same sources become ocr_cli, used to measure accuracy.
+cmake_minimum_required(VERSION 3.22)
+project(ocr CXX C)
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+
+set(NCNN_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../../../../third_party/ncnn)
+if(NOT EXISTS ${NCNN_DIR}/src/net.h)
+    message(FATAL_ERROR "ncnn is missing, run: git submodule update --init")
+endif()
+
+# Only the layers our two models use, which cuts the library to about a third.
+set(LAYERS Input Convolution ConvolutionDepthWise BinaryOp Split InnerProduct HardSigmoid GELU Pooling Reshape Interp
+    Reduction Deconvolution Concat Sigmoid Padding LayerNorm Gemm Swish Permute MultiHeadAttention Squeeze Softmax
+    # Not in the .param files, but created internally by the layers above or by ncnn::Mat helpers.
+    ReLU Flatten Packing Cast Crop)
+file(STRINGS ${NCNN_DIR}/src/CMakeLists.txt ALL_LAYERS REGEX "^ncnn_add_layer\\(")
+foreach(l IN LISTS ALL_LAYERS)
+    string(REGEX REPLACE "^ncnn_add_layer\\(([A-Za-z0-9_]+).*" "\\1" name "${l}")
+    list(FIND LAYERS ${name} found)
+    string(TOLOWER ${name} lower)
+    if(found EQUAL -1)
+        set(WITH_LAYER_${lower} OFF CACHE BOOL "" FORCE)
+    else()
+        set(WITH_LAYER_${lower} ON CACHE BOOL "" FORCE)
+        list(REMOVE_ITEM LAYERS ${name})
+    endif()
+endforeach()
+if(LAYERS)
+    message(FATAL_ERROR "layers unknown to this ncnn version: ${LAYERS}")
+endif()
+
+# DISABLE_EXCEPTION is off so that running out of memory inside ncnn can be reported instead of ending the process.
+foreach(o PLATFORM_API VULKAN INT8 WEIGHT_QUANT BF16 C_API PIXEL PIXEL_ROTATE PIXEL_AFFINE PIXEL_DRAWING DISABLE_EXCEPTION
+        BUILD_TOOLS BUILD_EXAMPLES BUILD_BENCHMARK BUILD_TESTS INSTALL_SDK)
+    set(NCNN_${o} OFF CACHE BOOL "" FORCE)
+endforeach()
+set(NCNN_SIMPLEOMP ON CACHE BOOL "" FORCE)
+
+if(ANDROID)
+    # ncnn links -lpthread with SIMPLEOMP, but bionic has pthread inside libc and ships no such library.
+    add_library(pthread INTERFACE)
+endif()
+if(NOT CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64|arm64")
+    # x86 is only for testing, so skip the variants for newer CPUs, which take very long to compile.
+    foreach(o AVX512 AVXVNNI AVXVNNIINT8 AVXVNNIINT16 AVXNECONVERT)
+        set(NCNN_${o} OFF CACHE BOOL "" FORCE)
+    endforeach()
+endif()
+add_subdirectory(${NCNN_DIR} ncnn EXCLUDE_FROM_ALL)
+target_compile_options(ncnn PRIVATE -Wno-unused-variable)
+
+set(SOURCES ocr.cpp geometry.cpp)
+if(ANDROID)
+    add_library(ocr SHARED ${SOURCES} jni.cpp)
+    target_link_libraries(ocr ncnn android jnigraphics log)
+    target_link_options(ocr PRIVATE -Wl,--gc-sections -Wl,--exclude-libs,ALL)
+    set(TARGET ocr)
+else()
+    add_executable(ocr_cli ${SOURCES} ocr_cli.cpp)
+    target_link_libraries(ocr_cli ncnn pthread)
+    set(TARGET ocr_cli)
+    add_executable(geometry_test geometry.cpp geometry_test.cpp)
+    enable_testing()
+    add_test(NAME geometry COMMAND geometry_test)
+endif()
+target_compile_options(${TARGET} PRIVATE -Wall -Wextra -fvisibility=hidden -ffunction-sections -fdata-sections)

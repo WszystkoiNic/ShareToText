@@ -1,0 +1,134 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include <android/asset_manager_jni.h>
+#include <android/bitmap.h>
+#include <android/log.h>
+#include <jni.h>
+
+#include <exception>
+#include <memory>
+#include <new>
+#include <string>
+
+#include "ocr.h"
+
+namespace {
+
+struct AssetCloser {
+    void operator()(AAsset* asset) const { AAsset_close(asset); }
+};
+using Asset = std::unique_ptr<AAsset, AssetCloser>;
+
+Asset openAsset(AAssetManager* assets, const char* path) {
+    Asset asset(AAssetManager_open(assets, path, AASSET_MODE_BUFFER));
+    // Null when missing, but also when there is no memory left to unpack it.
+    if (!asset || !AAsset_getBuffer(asset.get())) throw std::bad_alloc();
+    return asset;
+}
+
+const uint8_t* bytes(const Asset& asset) {
+    return static_cast<const uint8_t*>(AAsset_getBuffer(asset.get()));
+}
+
+std::string text(const Asset& asset) {
+    return {reinterpret_cast<const char*>(bytes(asset)), static_cast<size_t>(AAsset_getLength64(asset.get()))};
+}
+
+class PixelLock {
+public:
+    PixelLock(JNIEnv* env, jobject bitmap) : env(env), bitmap(bitmap) {
+        if (AndroidBitmap_lockPixels(env, bitmap, &pixels) != ANDROID_BITMAP_RESULT_SUCCESS) pixels = nullptr;
+    }
+    ~PixelLock() {
+        if (pixels) AndroidBitmap_unlockPixels(env, bitmap);
+    }
+    PixelLock(const PixelLock&) = delete;
+    PixelLock& operator=(const PixelLock&) = delete;
+
+    void* pixels = nullptr;
+
+private:
+    JNIEnv* env;
+    jobject bitmap;
+};
+
+jobjectArray toJava(JNIEnv* env, const std::vector<ocr::Line>& lines) {
+    jclass type = env->FindClass("io/github/wszystkoinic/sharetotext/OcrLine");
+    if (!type) return nullptr;
+    jmethodID create = env->GetMethodID(type, "<init>", "(Ljava/lang/String;[F)V");
+    if (!create) return nullptr;
+    jobjectArray result = env->NewObjectArray(static_cast<jsize>(lines.size()), type, nullptr);
+    if (!result) return nullptr;
+    for (size_t i = 0; i < lines.size(); i++) {
+        // The charset has no characters outside the BMP, so UTF-8 equals the modified UTF-8 that JNI expects.
+        jstring string = env->NewStringUTF(lines[i].text.c_str());
+        jfloatArray corners = env->NewFloatArray(8);
+        if (!string || !corners) return nullptr;
+        float xy[8];
+        for (int k = 0; k < 4; k++) {
+            xy[2 * k] = lines[i].quad.p[k].x;
+            xy[2 * k + 1] = lines[i].quad.p[k].y;
+        }
+        env->SetFloatArrayRegion(corners, 0, 8, xy);
+        jobject line = env->NewObject(type, create, string, corners);
+        if (!line) return nullptr;
+        env->SetObjectArrayElement(result, static_cast<jsize>(i), line);
+        env->DeleteLocalRef(line);
+        env->DeleteLocalRef(corners);
+        env->DeleteLocalRef(string);
+    }
+    return result;
+}
+
+void throwJava(JNIEnv* env, const char* type, const char* message) {
+    if (env->ExceptionCheck()) return;
+    if (jclass c = env->FindClass(type)) env->ThrowNew(c, message);
+}
+
+} // namespace
+
+// Returns null when cancelled.
+extern "C" JNIEXPORT jobjectArray JNICALL
+Java_io_github_wszystkoinic_sharetotext_NativeOcr_recognize(JNIEnv* env, jobject, jobject bitmap, jobject assetManager,
+                                                            jint threads, jobject cancelFlag) {
+    try {
+        AndroidBitmapInfo info;
+        auto* cancelled = static_cast<const uint8_t*>(env->GetDirectBufferAddress(cancelFlag));
+        if (!cancelled || AndroidBitmap_getInfo(env, bitmap, &info) != ANDROID_BITMAP_RESULT_SUCCESS ||
+            info.format != ANDROID_BITMAP_FORMAT_RGBA_8888) {
+            throwJava(env, "java/lang/IllegalArgumentException", "unsupported bitmap");
+            return nullptr;
+        }
+        AAssetManager* assets = AAssetManager_fromJava(env, assetManager);
+        Asset det = openAsset(assets, "ocr/det.bin"), rec = openAsset(assets, "ocr/rec.bin");
+        ocr::Models models{text(openAsset(assets, "ocr/det.param")), bytes(det),
+                           text(openAsset(assets, "ocr/rec.param")), bytes(rec),
+                           text(openAsset(assets, "ocr/charset.txt"))};
+        ocr::Options options;
+        options.threads = threads;
+        std::vector<ocr::Line> lines;
+        ocr::Timings timings;
+        ocr::Status status;
+        {
+            PixelLock lock(env, bitmap);
+            if (!lock.pixels) throw std::bad_alloc();
+            ocr::Image image{static_cast<const uint8_t*>(lock.pixels), static_cast<int>(info.width),
+                             static_cast<int>(info.height), info.stride};
+            status = ocr::recognize(
+                image, models, options, [&] { return __atomic_load_n(cancelled, __ATOMIC_RELAXED) != 0; }, lines, timings);
+        }
+        if (status == ocr::Status::Cancelled) return nullptr;
+        if (status == ocr::Status::Failed) {
+            throwJava(env, "java/lang/IllegalStateException", "text recognition failed");
+            return nullptr;
+        }
+        // Sizes and times only, never the text.
+        __android_log_print(ANDROID_LOG_INFO, "ShareToText", "%ux%u: detect %.0f ms, recognize %.0f ms, %d boxes, %d threads",
+                            info.width, info.height, timings.detectMs, timings.recognizeMs, timings.lines, threads);
+        return toJava(env, lines);
+    } catch (const std::bad_alloc&) {
+        throwJava(env, "java/lang/OutOfMemoryError", "text recognition");
+    } catch (const std::exception&) {
+        throwJava(env, "java/lang/IllegalStateException", "text recognition failed");
+    }
+    return nullptr;
+}

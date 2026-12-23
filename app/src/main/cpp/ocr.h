@@ -1,0 +1,61 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <functional>
+#include <string>
+#include <vector>
+
+namespace ocr {
+
+// Premultiplied RGBA_8888 pixels, as delivered by android.graphics.Bitmap.
+struct Image {
+    const uint8_t* pixels;
+    int width;
+    int height;
+    size_t stride;
+};
+
+struct Point {
+    float x, y;
+};
+
+// Corners in reading direction: top left, top right, bottom right, bottom left.
+struct Quad {
+    Point p[4];
+};
+
+struct Line {
+    std::string text; // UTF-8
+    float confidence;
+    Quad quad;
+};
+
+// The weight buffers must stay valid until recognize() returns.
+struct Models {
+    std::string detParam;
+    const uint8_t* detWeights;
+    std::string recParam;
+    const uint8_t* recWeights;
+    std::string charset; // one character per line, in the order of the model's output classes
+};
+
+struct Options {
+    int threads = 4;
+    int maxTilePixels = 1500000;
+};
+
+struct Timings {
+    double detectMs = 0;
+    double recognizeMs = 0;
+    int lines = 0;
+};
+
+enum class Status { Ok, Cancelled, Failed };
+
+// Lines come back unordered. isCancelled is polled from several threads.
+Status recognize(const Image& image, const Models& models, const Options& options,
+                 const std::function<bool()>& isCancelled, std::vector<Line>& lines, Timings& timings);
+
+} // namespace ocr
