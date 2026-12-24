@@ -9,12 +9,14 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Parcelable
+import android.os.TransactionTooLargeException
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.annotation.StringRes
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 
@@ -37,7 +39,7 @@ class ShareActivity : ComponentActivity() {
                     selection = viewModel.selection,
                     onSelect = { viewModel.selection = it },
                     onCopy = ::copy,
-                    onShare = ::share,
+                    onShare = { share(it) },
                     onClosed = ::finish,
                 )
             }
@@ -54,14 +56,27 @@ class ShareActivity : ComponentActivity() {
             null
         }
 
-    private fun copy(text: String) {
+    private fun copy(text: String): Boolean = unlessTooLong {
         getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText(null, text))
         // Newer versions of Android confirm it themselves.
-        if (Build.VERSION.SDK_INT < 33) Toast.makeText(this, R.string.copied, Toast.LENGTH_SHORT).show()
+        if (Build.VERSION.SDK_INT < 33) showToast(R.string.copied)
     }
 
-    private fun share(text: String) {
+    private fun share(text: String): Boolean = unlessTooLong {
         val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text)
         startActivity(Intent.createChooser(send, null))
     }
+
+    /** Android cannot pass more than about a megabyte to another app and throws an exception. Returns false then. */
+    private fun unlessTooLong(send: () -> Unit): Boolean =
+        try {
+            send()
+            true
+        } catch (e: RuntimeException) {
+            if (e.cause !is TransactionTooLargeException) throw e
+            showToast(R.string.too_long)
+            false
+        }
+
+    private fun showToast(@StringRes text: Int) = Toast.makeText(this, text, Toast.LENGTH_SHORT).show()
 }

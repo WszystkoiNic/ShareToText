@@ -16,6 +16,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.nio.ByteBuffer
 
@@ -49,7 +51,7 @@ class OcrViewModel(context: Context, uri: Uri?) : ViewModel() {
             state = if (bitmap == null) {
                 OcrState.Message(R.string.error_image)
             } else {
-                withContext(Dispatchers.Default) { read(bitmap) }
+                withContext(Dispatchers.Default) { oneAtATime.withLock { read(bitmap) } }
             }
         }
     }
@@ -94,6 +96,10 @@ class OcrViewModel(context: Context, uri: Uri?) : ViewModel() {
 
     private companion object {
         const val TAG = "ShareToText"
+
+        // A photo left with the Home button may still be read when the next one is shared. Reading several at once
+        // takes so much memory that the system closes the app.
+        val oneAtATime = Mutex()
 
         // Twice what a 12 megapixel photo needs.
         const val COMFORTABLE_MEMORY = 1_000_000_000L

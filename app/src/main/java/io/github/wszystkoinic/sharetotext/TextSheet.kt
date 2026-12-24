@@ -37,7 +37,7 @@ private const val MAX_HEIGHT = 0.8f
 @Composable
 fun TextSheet(
     text: String,
-    onCopy: (String) -> Unit,
+    onCopy: (String) -> Boolean,
     onShare: (String) -> Unit,
     onCopied: () -> Unit,
     onDismissed: () -> Unit,
@@ -64,14 +64,7 @@ fun TextSheet(
             ) {
                 TextButton(onClick = { hideThen(onDismissed) }) { Text(stringResource(R.string.close)) }
                 FilledTonalButton(onClick = { onShare(text) }) { Text(stringResource(R.string.share)) }
-                Button(
-                    onClick = {
-                        onCopy(text)
-                        hideThen(onCopied)
-                    },
-                ) {
-                    Text(stringResource(R.string.copy_all))
-                }
+                Button(onClick = { if (onCopy(text)) hideThen(onCopied) }) { Text(stringResource(R.string.copy_all)) }
             }
         }
     }

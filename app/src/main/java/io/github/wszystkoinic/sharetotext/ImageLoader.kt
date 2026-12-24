@@ -13,6 +13,12 @@ import kotlin.math.sqrt
 /** 24 megapixels take 96 MB. A 12 Mpx photo fits, and a very long screenshot keeps readable text. */
 private const val MAX_PIXELS = 24_000_000L
 
+/**
+ * More than any phone camera has. A file of a few hundred kilobytes can claim to be thousands of megapixels big,
+ * and decoding cannot be stopped once it has started, not even by closing the app.
+ */
+private const val MAX_SOURCE_PIXELS = 250_000_000L
+
 /** Decodes a shared image upright (ImageDecoder applies EXIF rotation itself), scaled down if it is huge. */
 @Throws(IOException::class)
 fun loadImage(resolver: ContentResolver, uri: Uri): Bitmap {
@@ -27,6 +33,7 @@ fun loadImage(resolver: ContentResolver, uri: Uri): Bitmap {
         }
         val (width, height) = info.size.width to info.size.height
         val pixels = width.toLong() * height
+        if (pixels > MAX_SOURCE_PIXELS) throw IOException("too many pixels")
         if (pixels > 2 * MAX_PIXELS) {
             // Skips pixels while decoding, so the full size never has to fit in memory.
             decoder.setTargetSampleSize(sampleSize(pixels, MAX_PIXELS))

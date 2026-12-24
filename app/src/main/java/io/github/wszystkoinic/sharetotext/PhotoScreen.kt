@@ -41,6 +41,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.cancellation.CancellationException
 
 private const val FADE_MS = 200
@@ -49,14 +50,14 @@ private const val REVEAL_MS = 900
 /** How see-through the screen gets during a back gesture, before the finger lets go. */
 private const val BACK_PEEK = 0.4f
 
-/** The shared photo on a black screen, with buttons for its text once that is ready. */
+/** The shared photo on a black screen, with buttons for its text once that is ready. [onCopy] returns whether it worked. */
 @Composable
 fun PhotoScreen(
     photo: ImageBitmap?,
     state: OcrState,
     selection: IntRange?,
     onSelect: (IntRange?) -> Unit,
-    onCopy: (String) -> Unit,
+    onCopy: (String) -> Boolean,
     onShare: (String) -> Unit,
     onClosed: () -> Unit,
 ) {
@@ -69,7 +70,12 @@ fun PhotoScreen(
     LaunchedEffect(done != null) { if (done != null) reveal.animateTo(1f, tween(REVEAL_MS)) }
 
     val scope = rememberCoroutineScope()
-    val close: () -> Unit = { scope.launch { shown.animateTo(0f, tween(FADE_MS)) }.invokeOnCompletion { onClosed() } }
+    val close: () -> Unit = {
+        scope.launch {
+            // Animations stand still while another app covers this one, but it has to close anyway.
+            withTimeoutOrNull(2L * FADE_MS) { shown.animateTo(0f, tween(FADE_MS)) }
+        }.invokeOnCompletion { onClosed() }
+    }
     PredictiveBackHandler { gesture ->
         try {
             gesture.collect { shown.snapTo(1 - BACK_PEEK * it.progress) }
@@ -91,10 +97,7 @@ fun PhotoScreen(
         bottomBar = {
             Controls(
                 state = state,
-                onCopyAll = {
-                    onCopy(it)
-                    close()
-                },
+                onCopyAll = { if (onCopy(it)) close() },
                 onShowText = { sheetOpen = true },
                 onShare = onShare,
                 onClose = close,
@@ -112,10 +115,7 @@ fun PhotoScreen(
                 reveal = { reveal.value },
                 selection = selection,
                 onSelect = onSelect,
-                onCopy = { text ->
-                    onCopy(text)
-                    onSelect(null)
-                },
+                onCopy = { text -> if (onCopy(text)) onSelect(null) },
                 modifier = Modifier.fillMaxSize().blur(blur).graphicsLayer {
                     val progress = shown.value * photoShown.value
                     alpha = progress
