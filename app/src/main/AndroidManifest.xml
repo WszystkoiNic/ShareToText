@@ -18,9 +18,11 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.ShareToText">
 
-        <!-- The empty taskAffinity keeps the photo out of any older task of this app. -->
+        <!-- Every shared photo gets a task of its own. Otherwise a photo that is still open somewhere could come back
+             instead of the new one. -->
         <activity
             android:name=".ShareActivity"
+            android:documentLaunchMode="always"
             android:excludeFromRecents="true"
             android:exported="true"
             android:taskAffinity="">
