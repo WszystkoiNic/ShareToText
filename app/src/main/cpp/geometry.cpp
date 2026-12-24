@@ -17,6 +17,10 @@ constexpr size_t MAX_BOXES = 3000;
 
 constexpr float MIN_AREA = 9;
 
+// Text fills most of its box. Skipping hollow regions early also bounds the work: without this limit, thousands of
+// nested shapes in a crafted image would each be measured over the whole image.
+constexpr float MIN_FILL = 0.2f;
+
 struct Run {
     int y, x0, x1; // inclusive
 };
@@ -84,8 +88,20 @@ float meanInside(const std::vector<uint8_t>& map, int width, int height, const R
     int y0 = std::max(0, (int)std::floor(r.center.y - ey)), y1 = std::min(height - 1, (int)std::ceil(r.center.y + ey));
     int64_t sum = 0, count = 0;
     for (int y = y0; y <= y1; y++) {
-        for (int x = x0; x <= x1; x++) {
-            float dx = x - r.center.x, dy = y - r.center.y;
+        float dy = y - r.center.y;
+        // Only the part of the row near the rectangle, which matters for long diagonal ones.
+        float from = -ex, to = ex;
+        auto narrow = [&](float center, float reach, float slope) {
+            if (std::abs(slope) < 1e-3f) return;
+            from = std::max(from, center / slope - reach / std::abs(slope));
+            to = std::min(to, center / slope + reach / std::abs(slope));
+        };
+        narrow(-dy * r.u.y, r.width / 2 + 2, r.u.x);
+        narrow(dy * r.u.x, r.height / 2 + 2, r.u.y);
+        if (from > to) continue;
+        int first = std::max(x0, (int)std::floor(r.center.x + from)), last = std::min(x1, (int)std::ceil(r.center.x + to));
+        for (int x = first; x <= last; x++) {
+            float dx = x - r.center.x;
             if (std::abs(dx * r.u.x + dy * r.u.y) > r.width / 2 + 0.5f) continue;
             if (std::abs(dy * r.u.x - dx * r.u.y) > r.height / 2 + 0.5f) continue;
             sum += map[(size_t)y * width + x];
@@ -143,15 +159,18 @@ std::vector<Quad> findTextBoxes(const std::vector<uint8_t>& map, int width, int 
     for (size_t i = 0; i < order.size() && boxes.size() < MAX_BOXES;) {
         int region = parent[order[i]];
         points.clear();
+        size_t pixels = 0;
         for (; i < order.size() && parent[order[i]] == region; i++) {
             const Run& run = runs[order[i]];
+            pixels += run.x1 - run.x0 + 1;
             points.push_back({(float)run.x0, (float)run.y});
             if (run.x1 != run.x0) points.push_back({(float)run.x1, (float)run.y});
         }
         if (points.size() < 3) continue;
         Rect rect = smallestRect(convexHull(points));
         float area = rect.width * rect.height;
-        if (!(area >= MIN_AREA) || meanInside(map, width, height, rect) < BOX_THRESHOLD) continue;
+        if (!(area >= MIN_AREA) || pixels < MIN_FILL * area) continue;
+        if (meanInside(map, width, height, rect) < BOX_THRESHOLD) continue;
         boxes.push_back(toQuad(rect, area * UNCLIP_RATIO / (2 * (rect.width + rect.height))));
     }
     return boxes;

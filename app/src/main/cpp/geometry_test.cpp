@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // PC only. Prints failed checks and returns their number.
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 
@@ -88,6 +89,24 @@ int main() {
         map.pixels.assign(map.pixels.size(), 0);
         map.pixels[0] = map.pixels[64 * 64 - 1] = 255;
         check(map.boxes().empty(), "single pixels are not text");
+    }
+    {
+        Map map{400, 400};
+        for (int size = 40; size <= 380; size += 20) {
+            map.draw(200, 200, size, size, 0, 255);
+            map.draw(200, 200, size - 6, size - 6, 0, 0);
+        }
+        check(map.boxes().empty(), "a hollow frame is not text");
+    }
+    {
+        // A crafted image can look like this to the detector. It used to take minutes, which cannot be cancelled.
+        Map map{992, 19392};
+        for (int y = 0; y < map.height; y++) {
+            for (int x = 0; x < map.width; x++) map.pixels[(size_t)y * map.width + x] = (x + y) % 6 < 3 ? 255 : 0;
+        }
+        auto start = std::chrono::steady_clock::now();
+        map.boxes();
+        check(std::chrono::steady_clock::now() - start < std::chrono::seconds(15), "thousands of long stripes are quick");
     }
     printf("%d failed\n", failures);
     return failures;

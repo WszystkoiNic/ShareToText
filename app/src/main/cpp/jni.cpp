@@ -62,11 +62,11 @@ jobjectArray toJava(JNIEnv* env, const std::vector<ocr::Line>& lines) {
     for (size_t i = 0; i < lines.size(); i++) {
         // The charset has no characters outside the BMP, so UTF-8 equals the modified UTF-8 that JNI expects.
         jstring string = env->NewStringUTF(lines[i].text.c_str());
-        jfloatArray corners = env->NewFloatArray(8);
+        jfloatArray corners = string ? env->NewFloatArray(8) : nullptr;
         // One per char of the string, see above.
         const std::vector<float>& middles = lines[i].positions;
-        jfloatArray positions = env->NewFloatArray(static_cast<jsize>(middles.size()));
-        if (!string || !corners || !positions) return nullptr;
+        jfloatArray positions = corners ? env->NewFloatArray(static_cast<jsize>(middles.size())) : nullptr;
+        if (!positions) return nullptr;
         env->SetFloatArrayRegion(positions, 0, static_cast<jsize>(middles.size()), middles.data());
         float xy[8];
         for (int k = 0; k < 4; k++) {
