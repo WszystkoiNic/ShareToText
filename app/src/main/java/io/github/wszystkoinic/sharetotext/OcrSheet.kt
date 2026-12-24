@@ -2,8 +2,8 @@
 package io.github.wszystkoinic.sharetotext
 
 import android.view.Window
+import android.view.WindowManager
 import androidx.activity.compose.LocalActivity
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -47,10 +47,11 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.flow.dropWhile
 import kotlinx.coroutines.launch
 import java.util.function.Consumer
 
-private val BLUR_RADIUS = 24.dp
+private const val BLUR_RADIUS_DP = 24
 
 /** Part of the screen the sheet may cover, so that the previous app stays visible. */
 private const val MAX_HEIGHT = 0.8f
@@ -142,14 +143,21 @@ private fun blurBehind(sheetState: SheetState): Boolean {
         window.windowManager.addCrossWindowBlurEnabledListener(listener)
         onDispose { window.windowManager.removeCrossWindowBlurEnabledListener(listener) }
     }
-    val radius = with(LocalDensity.current) { BLUR_RADIUS.toPx() }
-    val progress = animateFloatAsState(if (sheetState.targetValue == SheetValue.Hidden) 0f else 1f, label = "blur")
-    LaunchedEffect(window, radius) {
-        snapshotFlow { (progress.value * radius).toInt() }.collect { window.setBlurBehind(it) }
+    LaunchedEffect(window) {
+        // The window starts blurred, so this waits for the sheet to open before following it.
+        snapshotFlow { sheetState.targetValue }.dropWhile { it == SheetValue.Hidden }
+            .collect { window.setBlurBehind(it != SheetValue.Hidden) }
     }
     return enabled
 }
 
-private fun Window.setBlurBehind(radius: Int) {
-    attributes = attributes.apply { blurBehindRadius = radius }
+/**
+ * Has to be called before the window is shown: blur that is changed during the opening animation sometimes never
+ * appears. The system fades it in and out itself.
+ */
+fun Window.setBlurBehind(blurred: Boolean) {
+    addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
+    attributes = attributes.apply {
+        blurBehindRadius = if (blurred) (BLUR_RADIUS_DP * context.resources.displayMetrics.density).toInt() else 0
+    }
 }
