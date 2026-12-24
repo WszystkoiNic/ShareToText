@@ -41,12 +41,27 @@ double now() {
     return duration<double, std::milli>(steady_clock::now().time_since_epoch()).count();
 }
 
-// Models expect BGR. Transparent pixels are shown on white.
-inline void readBgr(const uint8_t* p, float weight, float* bgr) {
-    float white = 255.f - p[3];
-    bgr[0] += weight * (p[2] + white);
-    bgr[1] += weight * (p[1] + white);
-    bgr[2] += weight * (p[0] + white);
+// Models expect BGR.
+inline void readBgr(const uint8_t* p, float backdrop, float weight, float* bgr) {
+    float behind = backdrop * (255 - p[3]);
+    bgr[0] += weight * (p[2] + behind);
+    bgr[1] += weight * (p[1] + behind);
+    bgr[2] += weight * (p[0] + behind);
+}
+
+// Light text without a background of its own disappears on white. The soft edges of letters are the pixels that are
+// partly transparent, so their brightness tells which text it is.
+float pickBackdrop(const Image& image) {
+    uint64_t light = 0, alpha = 0;
+    for (int y = 0; y < image.height; y++) {
+        const uint8_t* p = image.pixels + y * image.stride;
+        for (int x = 0; x < image.width; x++, p += 4) {
+            if (p[3] == 255) continue;
+            light += p[0] + 2 * p[1] + p[2];
+            alpha += 4 * p[3];
+        }
+    }
+    return 2 * light > alpha ? 0 : 1;
 }
 
 // Which source pixels, and how much of each, make up one target pixel when shrinking.
@@ -89,7 +104,7 @@ ncnn::Mat detectorInput(const Image& image, int mapWidth, int mapHeight, int x, 
                 for (int tx = 0; tx < width; tx++) {
                     float bgr[3] = {0, 0, 0};
                     const uint8_t* p = line + 4 * (size_t)columns[tx].first;
-                    for (float weight : columns[tx].weights) readBgr(p, weight, bgr), p += 4;
+                    for (float weight : columns[tx].weights) readBgr(p, image.backdrop, weight, bgr), p += 4;
                     std::copy(bgr, bgr + 3, &shrunk[3 * (size_t)tx]);
                 }
                 shrunkRow = sy;
@@ -175,10 +190,10 @@ void sampleBilinear(const Image& image, float x, float y, float weight, float* b
     int x0 = (int)x, y0 = (int)y, x1 = std::min(x0 + 1, image.width - 1), y1 = std::min(y0 + 1, image.height - 1);
     float fx = x - x0, fy = y - y0;
     const uint8_t *top = image.pixels + y0 * image.stride, *bottom = image.pixels + y1 * image.stride;
-    readBgr(top + 4 * (size_t)x0, weight * (1 - fx) * (1 - fy), bgr);
-    readBgr(top + 4 * (size_t)x1, weight * fx * (1 - fy), bgr);
-    readBgr(bottom + 4 * (size_t)x0, weight * (1 - fx) * fy, bgr);
-    readBgr(bottom + 4 * (size_t)x1, weight * fx * fy, bgr);
+    readBgr(top + 4 * (size_t)x0, image.backdrop, weight * (1 - fx) * (1 - fy), bgr);
+    readBgr(top + 4 * (size_t)x1, image.backdrop, weight * fx * (1 - fy), bgr);
+    readBgr(bottom + 4 * (size_t)x0, image.backdrop, weight * (1 - fx) * fy, bgr);
+    readBgr(bottom + 4 * (size_t)x1, image.backdrop, weight * fx * fy, bgr);
 }
 
 // Straightens the quad into a line of the recognizer's fixed height.
@@ -319,10 +334,12 @@ std::unique_ptr<ncnn::Net> loadNet(const std::string& param, const uint8_t* weig
 
 } // namespace
 
-Status recognize(const Image& image, const Models& models, const Options& options,
+Status recognize(const Image& source, const Models& models, const Options& options,
                  const std::function<bool()>& isCancelled, std::vector<Line>& lines, Timings& timings) {
-    if (std::min(image.width, image.height) < MIN_IMAGE_SIDE) return Status::Ok;
+    if (std::min(source.width, source.height) < MIN_IMAGE_SIDE) return Status::Ok;
     double start = now();
+    Image image = source;
+    image.backdrop = pickBackdrop(source);
     // The recognizer is loaded while the detector runs.
     auto recognizer = std::async(std::launch::async, [&] { return loadNet(models.recParam, models.recWeights, 1, options.saveMemory); });
     std::vector<Quad> boxes;
