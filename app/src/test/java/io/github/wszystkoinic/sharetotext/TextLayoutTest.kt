@@ -5,6 +5,9 @@ import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
+import kotlin.math.cos
+import kotlin.math.sin
+import kotlin.random.Random
 
 class TextLayoutTest {
     private fun line(text: String, left: Int, top: Int, right: Int, bottom: Int, tilt: Int = 0) = OcrLine(
@@ -75,9 +78,155 @@ class TextLayoutTest {
     }
 
     @Test
-    fun `vertical text is a row of its own`() {
+    fun `vertical text is a paragraph of its own`() {
         val vertical = OcrLine("PIONOWO", floatArrayOf(0f, 200f, 0f, 0f, 20f, 0f, 20f, 200f), evenly("PIONOWO"))
-        assertEquals("a\nPIONOWO\nb", joinLines(listOf(line("a", 50, 80, 150, 100), vertical, line("b", 50, 110, 150, 130))))
+        assertEquals("PIONOWO\n\na\nb", joinLines(listOf(line("a", 50, 80, 150, 100), vertical, line("b", 50, 110, 150, 130))))
+    }
+
+    @Test
+    fun `paragraphs are separated by an empty line`() {
+        val lines = listOf(line("Nagłówek", 0, 0, 200, 30), line("pierwszy wiersz", 0, 70, 400, 100), line("drugi wiersz", 0, 105, 380, 135))
+        assertEquals("Nagłówek\n\npierwszy wiersz\ndrugi wiersz", joinLines(lines))
+    }
+
+    @Test
+    fun `evenly spaced entries of a list have no empty lines between them`() {
+        val lines = listOf("Inbox", "Drafts", "Sent", "Spam").mapIndexed { i, it -> line(it, 100, i * 100, 200 + 10 * i, i * 100 + 40) }
+        assertEquals("Inbox\nDrafts\nSent\nSpam", joinLines(lines))
+    }
+
+    /** Lines of text as wide as in a newspaper. */
+    private fun column(name: String, left: Int, top: Int, count: Int = 5) =
+        (0 until count).map { line("$name$it", left, top + it * 24, left + 400, top + it * 24 + 20) }
+
+    private fun columnText(name: String, count: Int = 5) = (0 until count).joinToString("\n") { "$name$it" }
+
+    @Test
+    fun `columns of text are read one after the other, also when their lines are level`() {
+        for (shift in listOf(0, 7, 12)) {
+            assertEquals("${columnText("a")}\n\n${columnText("b")}", joinLines(column("b", 440, shift) + column("a", 0, 0)))
+        }
+    }
+
+    @Test
+    fun `a heading above two columns comes first and a footer last`() {
+        val lines = column("b", 440, 100) + line("stopka", 300, 300, 500, 320) + column("a", 0, 100) + line("tytuł", 0, 0, 840, 50)
+        assertEquals("tytuł\n\n${columnText("a")}\n\n${columnText("b")}\n\nstopka", joinLines(lines))
+    }
+
+    @Test
+    fun `a column goes on after an empty line`() {
+        val lines = column("a", 0, 0) + column("c", 440, 0) + column("b", 0, 160)
+        assertEquals("${columnText("a")}\n\n${columnText("b")}\n\n${columnText("c")}", joinLines(lines))
+    }
+
+    @Test
+    fun `prices stay next to long names of dishes`() {
+        val lines = (0 until 4).flatMap { listOf(line("${it}9 zł", 900, it * 24, 960, it * 24 + 20), line("danie$it", 0, it * 24, 300 + it * 20, it * 24 + 20)) }
+        assertEquals("danie0 09 zł\ndanie1 19 zł\ndanie2 29 zł\ndanie3 39 zł", joinLines(lines))
+    }
+
+    @Test
+    fun `a price stays next to the first line of a long description`() {
+        val lines = listOf(line("Pierogi ruskie", 0, 0, 200, 20), line("z cebulką", 0, 24, 150, 44), line("i boczkiem", 0, 48, 160, 68), line("24 zł", 400, 1, 450, 21))
+        assertEquals("Pierogi ruskie 24 zł\nz cebulką\ni boczkiem", joinLines(lines))
+    }
+
+    @Test
+    fun `a grid is read row by row`() {
+        val lines = (0 until 9).map { line("$it", it % 3 * 300, it / 3 * 200, it % 3 * 300 + 100, it / 3 * 200 + 30) }.shuffled(Random(1))
+        assertEquals("0 1 2\n3 4 5\n6 7 8", joinLines(lines))
+    }
+
+    @Test
+    fun `something small next to a paragraph does not break it`() {
+        assertEquals("${columnText("a")}\n\nnowość", joinLines(column("a", 0, 0) + line("nowość", 500, 48, 560, 68)))
+    }
+
+    @Test
+    fun `a row on a bottle bends`() {
+        val lines = listOf(line("lewa", 0, 100, 200, 130, tilt = 12), line("prawa", 300, 112, 500, 142, tilt = -12), line("dół", 0, 135, 200, 165, tilt = 12))
+        assertEquals("lewa prawa\ndół", joinLines(lines))
+    }
+
+    @Test
+    fun `a page is read the same way when it was photographed sideways or upside down`() {
+        var lines = column("b", 440, 100) + column("a", 0, 100) + line("tytuł", 0, 0, 840, 50)
+        val expected = joinLines(lines)
+        repeat(3) {
+            lines = lines.map { old ->
+                OcrLine(old.text, FloatArray(8) { i -> if (i % 2 == 0) 1000 - old.corners[i + 1] else old.corners[i - 1] }, old.positions)
+            }
+            assertEquals(expected, joinLines(lines))
+        }
+    }
+
+    @Test
+    fun `columns of a tilted page do not get mixed`() {
+        val angle = Math.toRadians(-3.0)
+        fun List<OcrLine>.tilted() = map { old ->
+            OcrLine(old.text, FloatArray(8) { i ->
+                val (x, y) = old.corners[i / 2 * 2] to old.corners[i / 2 * 2 + 1]
+                (if (i % 2 == 0) x * cos(angle) - y * sin(angle) else x * sin(angle) + y * cos(angle)).toFloat()
+            }, old.positions)
+        }
+        val lines = column("a", 0, 0, 15) + column("b", 0, 400, 15) + column("c", 440, 0, 15) + column("d", 440, 400, 15)
+        assertEquals(listOf("a", "b", "c", "d").joinToString("\n\n") { columnText(it, 15) }, joinLines(lines.tilted()))
+    }
+
+    @Test
+    fun `a price centered next to two lines stays with them`() {
+        val lines = (0 until 3).flatMap {
+            val top = it * 90
+            listOf(line("danie$it", 0, top, 150, top + 20), line("opis$it", 0, top + 24, 200, top + 44), line("${it}9 zł", 500, top + 12, 560, top + 32))
+        }
+        assertEquals("danie0 09 zł\nopis0\n\ndanie1 19 zł\nopis1\n\ndanie2 29 zł\nopis2", joinLines(lines))
+    }
+
+    @Test
+    fun `prices stay next to dishes with long descriptions`() {
+        val lines = (0 until 3).flatMap {
+            val top = it * 72
+            listOf(line("danie$it", 0, top, 150, top + 20), line("${it}9 zł", 600, top, 660, top + 20)) +
+                (1..2).map { row -> line("opis$it$row", 0, top + row * 24, 500, top + row * 24 + 20) }
+        }
+        assertEquals((0 until 3).joinToString("\n") { "danie$it ${it}9 zł\nopis${it}1\nopis${it}2" }, joinLines(lines))
+    }
+
+    @Test
+    fun `text right below two columns is read after both`() {
+        val lines = column("a", 0, 0) + column("b", 440, 0) + column("c", 0, 125).map { line(it.text, 0, it.corners[1].toInt(), 840, it.corners[5].toInt()) }
+        assertEquals("${columnText("a")}\n\n${columnText("b")}\n\n${columnText("c")}", joinLines(lines))
+    }
+
+    @Test
+    fun `one line that reaches the next column does not mix them`() {
+        val lines = column("a", 0, 0).toMutableList() + column("b", 440, 0)
+        val text = joinLines(lines.map { if (it.text == "a4") line("a4", 0, 96, 435, 116) else it })
+        assertEquals("a0\na1\na2\na3\n\nb0\nb1\nb2\nb3\n\na4 b4", text)
+    }
+
+    @Test
+    fun `a line with a gap for an icon stays in its paragraph`() {
+        val lines = column("a", 0, 0).filterNot { it.text == "a1" } + line("Tap", 0, 24, 60, 44) + line("to continue", 85, 24, 300, 44)
+        assertEquals("a0\nTap to continue\na2\na3\na4", joinLines(lines))
+    }
+
+    @Test
+    fun `a short line that was measured crooked stays in its row`() {
+        assertEquals("Kawa 9 zł", joinLines(listOf(line("Kawa", 0, 0, 200, 30), line("9 zł", 800, 2, 880, 32, tilt = -4))))
+    }
+
+    @Test
+    fun `a short line follows the slope of its neighbor`() {
+        val page = (0 until 3).map { line("wiersz$it", 0, 200 + it * 40, 400, 230 + it * 40) }
+        val bent = listOf(line("Aktualizacja", 0, 0, 400, 30, tilt = -16), line("00:41", 700, -29, 760, 1))
+        assertEquals("Aktualizacja 00:41\n\nwiersz0\nwiersz1\nwiersz2", joinLines(bent + page))
+    }
+
+    @Test
+    fun `lines without any size do no harm`() {
+        assertEquals("a\n\nb", joinLines(listOf(line("a", 5, 5, 5, 5), line("b", 0, 50, 0, 50))))
     }
 
     @Test

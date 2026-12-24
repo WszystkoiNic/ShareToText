@@ -1,54 +1,23 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package io.github.wszystkoinic.sharetotext
 
-import kotlin.math.abs
 import kotlin.math.hypot
 
 /** [corners] are laid out like in [OcrLine]. Words of one [line] can be highlighted together, a [row] can hold several lines. */
-class Word(val text: String, val corners: FloatArray, val line: Int, val row: Int)
+class Word(val text: String, val corners: FloatArray, val line: Int, val row: Int, val paragraph: Int)
 
-private class Box(val line: OcrLine) {
-    // Middle of the left edge, and the way from there to the middle of the right edge.
-    private val startX = (line.corners[0] + line.corners[6]) / 2
-    private val startY = (line.corners[1] + line.corners[7]) / 2
-    private val alongX = (line.corners[2] + line.corners[4]) / 2 - startX
-    private val alongY = (line.corners[3] + line.corners[5]) / 2 - startY
-    private val height = hypot(line.corners[6] - line.corners[0], line.corners[7] - line.corners[1])
-    val isVertical = abs(alongY) > abs(alongX)
-    val slope = alongY / alongX
-
-    val left = minOf(startX, startX + alongX)
-    val centerX = startX + alongX / 2
-    val centerY = startY + alongY / 2
-
-    /** Whether [other] lies on this line extended in its own direction, which also holds in tilted photos. */
-    fun sharesRowWith(other: Box): Boolean {
-        if (isVertical || other.isVertical) return false
-        val expectedY = startY + slope * (other.centerX - startX)
-        return abs(other.centerY - expectedY) < 0.5f * minOf(height, other.height)
-    }
-}
-
-/**
- * Splits recognized lines into words in reading order: top to bottom, and pieces that sit next to each other
- * in one row left to right.
- */
+/** Splits recognized lines into words in reading order. */
 fun layOutWords(lines: List<OcrLine>): List<Word> {
-    val boxes = lines.map(::Box)
-    // In a tilted photo the right end of one row can be lower than the left end of the next.
-    val tilt = boxes.filterNot { it.isVertical }.map { it.slope }.sorted().let { it.getOrElse(it.size / 2) { 0f } }
-    val rows = mutableListOf<MutableList<Box>>()
-    for (box in boxes.sortedBy { it.centerY - tilt * it.centerX }) {
-        val row = rows.lastOrNull()?.takeIf { it.first().sharesRowWith(box) }
-        if (row != null) row += box else rows += mutableListOf(box)
-    }
     var line = 0
-    return rows.flatMapIndexed { row, pieces ->
-        pieces.sortedBy { it.left }.flatMap { splitIntoWords(it.line, line++, row) }
+    var row = 0
+    return readingOrder(lines).flatMapIndexed { paragraph, rows ->
+        rows.flatMap { pieces ->
+            pieces.flatMap { splitIntoWords(it, line++, row, paragraph) }.also { row++ }
+        }
     }
 }
 
-private fun splitIntoWords(line: OcrLine, lineIndex: Int, row: Int): List<Word> {
+private fun splitIntoWords(line: OcrLine, lineIndex: Int, row: Int, paragraph: Int): List<Word> {
     val words = Regex("\\S+").findAll(line.text).toList()
     if (words.isEmpty()) return emptyList()
     val positions = line.positions
@@ -59,7 +28,7 @@ private fun splitIntoWords(line: OcrLine, lineIndex: Int, row: Int): List<Word> 
     return words.mapIndexed { i, word ->
         val from = if (i == 0) 0f else positions[word.range.first] - halfChar
         val to = if (i == words.lastIndex) 1f else positions[word.range.last] + halfChar
-        Word(word.value, slice(line.corners, from, to), lineIndex, row)
+        Word(word.value, slice(line.corners, from, to), lineIndex, row, paragraph)
     }
 }
 
@@ -72,11 +41,13 @@ private fun slice(corners: FloatArray, from: Float, to: Float): FloatArray {
     )
 }
 
-/** Text of consecutive words, one row per line. */
+/** Text of consecutive words, one row per line and an empty line between paragraphs. */
 fun List<Word>.joinToText(): String = buildString {
-    this@joinToText.forEachIndexed { i, word ->
-        if (i > 0) append(if (word.row == this@joinToText[i - 1].row) ' ' else '\n')
+    var last: Word? = null
+    for (word in this@joinToText) {
+        last?.let { append(if (word.row == it.row) " " else if (word.paragraph == it.paragraph) "\n" else "\n\n") }
         append(word.text)
+        last = word
     }
 }
 
