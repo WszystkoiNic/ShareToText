@@ -3,6 +3,8 @@ package io.github.wszystkoinic.sharetotext
 
 import android.content.res.AssetManager
 import android.graphics.Bitmap
+import java.io.File
+import java.io.IOException
 import java.nio.ByteBuffer
 
 /**
@@ -27,6 +29,34 @@ internal object NativeOcr {
         bitmap: Bitmap,
         assets: AssetManager,
         threads: Int,
+        saveMemory: Boolean,
         cancelFlag: ByteBuffer,
     ): Array<OcrLine>?
+}
+
+/** Used where the speed of the cores is unknown: most phones have about this many fast ones. */
+private const val DEFAULT_THREADS = 4
+
+/** Speed of each processor core as the system rates it, or nothing if it does not tell. */
+fun coreCapacities(): List<Int> =
+    try {
+        List(Runtime.getRuntime().availableProcessors()) {
+            File("/sys/devices/system/cpu/cpu$it/cpu_capacity").readText().trim().toInt()
+        }
+    } catch (_: IOException) {
+        emptyList()
+    } catch (_: NumberFormatException) {
+        emptyList()
+    }
+
+/**
+ * How many threads read an image fastest. Slow cores are not always worth using: finding the text splits the work
+ * evenly, so there the slowest core sets the pace. Reading the lines does not, each core takes the next one when free.
+ */
+fun threadCount(capacities: List<Int>): Int {
+    if (capacities.isEmpty() || capacities.any { it <= 0 }) return DEFAULT_THREADS
+    val fastestFirst = capacities.sortedDescending()
+    return (1..fastestFirst.size).minBy { threads ->
+        1.0 / (threads * fastestFirst[threads - 1]) + 1.0 / fastestFirst.take(threads).sum()
+    }
 }

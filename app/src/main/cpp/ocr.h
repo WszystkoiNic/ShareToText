@@ -46,6 +46,8 @@ struct Models {
 struct Options {
     int threads = 4;
     int maxTilePixels = 1600000;
+    // Same result with less memory, but slower.
+    bool saveMemory = false;
 };
 
 struct Timings {

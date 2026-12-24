@@ -21,7 +21,10 @@ fun loadImage(resolver: ContentResolver, uri: Uri): Bitmap {
     val bitmap = ImageDecoder.decodeBitmap(ImageDecoder.createSource(resolver, uri)) { decoder, info, _ ->
         // Native code reads the pixels directly.
         decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
-        decoder.setTargetColorSpace(ColorSpace.get(ColorSpace.Named.SRGB))
+        // Phone cameras save in Display P3. Converting that takes longer than decoding, and it reads just as well.
+        if (info.colorSpace != ColorSpace.get(ColorSpace.Named.DISPLAY_P3)) {
+            decoder.setTargetColorSpace(ColorSpace.get(ColorSpace.Named.SRGB))
+        }
         val (width, height) = info.size.width to info.size.height
         val pixels = width.toLong() * height
         if (pixels > 2 * MAX_PIXELS) {

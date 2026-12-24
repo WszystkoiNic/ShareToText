@@ -3,6 +3,7 @@
 #include <android/bitmap.h>
 #include <android/log.h>
 #include <jni.h>
+#include <malloc.h>
 
 #include <exception>
 #include <memory>
@@ -94,7 +95,7 @@ void throwJava(JNIEnv* env, const char* type, const char* message) {
 // Returns null when cancelled.
 extern "C" JNIEXPORT jobjectArray JNICALL
 Java_io_github_wszystkoinic_sharetotext_NativeOcr_recognize(JNIEnv* env, jobject, jobject bitmap, jobject assetManager,
-                                                            jint threads, jobject cancelFlag) {
+                                                            jint threads, jboolean saveMemory, jobject cancelFlag) {
     try {
         AndroidBitmapInfo info;
         auto* cancelled = static_cast<const uint8_t*>(env->GetDirectBufferAddress(cancelFlag));
@@ -110,6 +111,7 @@ Java_io_github_wszystkoinic_sharetotext_NativeOcr_recognize(JNIEnv* env, jobject
                            text(openAsset(assets, "ocr/charset.txt"))};
         ocr::Options options;
         options.threads = threads;
+        options.saveMemory = saveMemory;
         std::vector<ocr::Line> lines;
         ocr::Timings timings;
         ocr::Status status;
@@ -121,14 +123,17 @@ Java_io_github_wszystkoinic_sharetotext_NativeOcr_recognize(JNIEnv* env, jobject
             status = ocr::recognize(
                 image, models, options, [&] { return __atomic_load_n(cancelled, __ATOMIC_RELAXED) != 0; }, lines, timings);
         }
+        // Otherwise the allocator keeps hundreds of megabytes for as long as the photo stays open.
+        mallopt(M_PURGE, 0);
         if (status == ocr::Status::Cancelled) return nullptr;
         if (status == ocr::Status::Failed) {
             throwJava(env, "java/lang/IllegalStateException", "text recognition failed");
             return nullptr;
         }
         // Sizes and times only, never the text.
-        __android_log_print(ANDROID_LOG_INFO, "ShareToText", "%ux%u: detect %.0f ms, recognize %.0f ms, %d boxes, %d threads",
-                            info.width, info.height, timings.detectMs, timings.recognizeMs, timings.lines, threads);
+        __android_log_print(ANDROID_LOG_INFO, "ShareToText", "%ux%u: detect %.0f ms, recognize %.0f ms, %d boxes, %d threads%s",
+                            info.width, info.height, timings.detectMs, timings.recognizeMs, timings.lines, threads,
+                            saveMemory ? ", saving memory" : "");
         return toJava(env, lines);
     } catch (const std::bad_alloc&) {
         throwJava(env, "java/lang/OutOfMemoryError", "text recognition");

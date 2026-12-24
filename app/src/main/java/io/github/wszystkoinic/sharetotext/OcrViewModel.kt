@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package io.github.wszystkoinic.sharetotext
 
+import android.app.ActivityManager
 import android.content.Context
 import android.graphics.Bitmap
 import android.net.Uri
@@ -71,8 +72,7 @@ class OcrViewModel(context: Context, uri: Uri?) : ViewModel() {
 
     private fun read(bitmap: Bitmap): OcrState =
         try {
-            val threads = Runtime.getRuntime().availableProcessors().coerceIn(1, MAX_THREADS)
-            val lines = NativeOcr.recognize(bitmap, appContext.assets, threads, cancelFlag)
+            val lines = NativeOcr.recognize(bitmap, appContext.assets, threadCount(coreCapacities()), isMemoryShort(), cancelFlag)
             when {
                 lines == null -> OcrState.Loading
                 lines.isEmpty() -> OcrState.Message(R.string.no_text)
@@ -85,10 +85,17 @@ class OcrViewModel(context: Context, uri: Uri?) : ViewModel() {
             OcrState.Message(R.string.error_ocr)
         }
 
+    /** Whether the memory that reading a big photo takes could make the system close other apps, or this one. */
+    private fun isMemoryShort(): Boolean {
+        val memory = ActivityManager.MemoryInfo()
+        appContext.getSystemService(ActivityManager::class.java).getMemoryInfo(memory)
+        return memory.availMem - memory.threshold < COMFORTABLE_MEMORY
+    }
+
     private companion object {
         const val TAG = "ShareToText"
 
-        // Phones have a few fast cores, waiting for the slow ones does not pay off.
-        const val MAX_THREADS = 4
+        // Twice what a 12 megapixel photo needs.
+        const val COMFORTABLE_MEMORY = 1_000_000_000L
     }
 }

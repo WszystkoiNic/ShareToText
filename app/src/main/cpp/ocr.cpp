@@ -307,9 +307,12 @@ bool isText(const Line& line) {
     return letters > 0 && line.confidence >= (letters <= SHORT_TEXT ? MIN_CONFIDENCE_SHORT : MIN_CONFIDENCE);
 }
 
-std::unique_ptr<ncnn::Net> loadNet(const std::string& param, const uint8_t* weights, int threads) {
+std::unique_ptr<ncnn::Net> loadNet(const std::string& param, const uint8_t* weights, int threads, bool saveMemory) {
     auto net = std::make_unique<ncnn::Net>();
     net->opt.num_threads = threads;
+    // These trade memory for speed.
+    net->opt.use_winograd_convolution = !saveMemory;
+    net->opt.use_sgemm_convolution = !saveMemory;
     if (net->load_param_mem(param.c_str()) != 0 || net->load_model(weights) == 0) return nullptr;
     return net;
 }
@@ -321,10 +324,10 @@ Status recognize(const Image& image, const Models& models, const Options& option
     if (std::min(image.width, image.height) < MIN_IMAGE_SIDE) return Status::Ok;
     double start = now();
     // The recognizer is loaded while the detector runs.
-    auto recognizer = std::async(std::launch::async, [&] { return loadNet(models.recParam, models.recWeights, 1); });
+    auto recognizer = std::async(std::launch::async, [&] { return loadNet(models.recParam, models.recWeights, 1, options.saveMemory); });
     std::vector<Quad> boxes;
     {
-        auto detector = loadNet(models.detParam, models.detWeights, options.threads);
+        auto detector = loadNet(models.detParam, models.detWeights, options.threads, options.saveMemory);
         if (!detector) return Status::Failed;
         Status status = detect(image, *detector, options.maxTilePixels, isCancelled, boxes);
         if (status != Status::Ok) return status;
