@@ -32,7 +32,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -53,7 +52,7 @@ private const val BACK_PEEK = 0.4f
 /** The shared photo on a black screen, with buttons for its text once that is ready. [onCopy] returns whether it worked. */
 @Composable
 fun PhotoScreen(
-    photo: ImageBitmap?,
+    photo: Photo?,
     state: OcrState,
     selection: IntRange?,
     onSelect: (IntRange?) -> Unit,

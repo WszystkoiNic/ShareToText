@@ -22,6 +22,12 @@ internal object NativeOcr {
     }
 
     /**
+     * Whether the image is dark and transparent around its content, like a black logo without a background.
+     * [bitmap] must be a software ARGB_8888 bitmap.
+     */
+    external fun needsWhite(bitmap: Bitmap): Boolean
+
+    /**
      * Blocks until the image is read. [bitmap] must be a software ARGB_8888 bitmap. Setting the first byte
      * of the direct buffer [cancelFlag] from another thread stops the work early, the result is null then.
      */

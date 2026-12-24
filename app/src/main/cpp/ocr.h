@@ -60,6 +60,10 @@ struct Timings {
 
 enum class Status { Ok, Cancelled, Failed };
 
+// Text without a background of its own disappears on one of its own color. Tells what has to be behind the transparent
+// pixels to make it stand out: 0 for black, 1 for white. Also 0 when no pixel is transparent.
+float pickBackdrop(const Image& image);
+
 // Lines come back unordered. isCancelled is polled from several threads.
 Status recognize(const Image& source, const Models& models, const Options& options,
                  const std::function<bool()>& isCancelled, std::vector<Line>& lines, Timings& timings);

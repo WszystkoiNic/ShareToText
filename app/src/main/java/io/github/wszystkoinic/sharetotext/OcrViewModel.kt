@@ -10,7 +10,6 @@ import androidx.annotation.StringRes
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -29,10 +28,15 @@ sealed interface OcrState {
     data class Message(@param:StringRes val text: Int) : OcrState
 }
 
+/** An image that is ready to be shown. [onWhite] tells that it would be invisible on the black screen. */
+class Photo(val bitmap: Bitmap, val onWhite: Boolean) {
+    val image = bitmap.asImageBitmap()
+}
+
 /** Opens and reads one image. Survives rotation, and stops working when the photo is closed. */
 class OcrViewModel(context: Context, uri: Uri?) : ViewModel() {
     /** Ready long before the text is. Never recycled by hand, because the screen and the OCR use it at the same time. */
-    var photo: ImageBitmap? by mutableStateOf(null)
+    var photo: Photo? by mutableStateOf(null)
         private set
 
     var state: OcrState by mutableStateOf(OcrState.Loading)
@@ -46,12 +50,12 @@ class OcrViewModel(context: Context, uri: Uri?) : ViewModel() {
 
     init {
         viewModelScope.launch {
-            val bitmap = withContext(Dispatchers.IO) { open(uri) }
-            photo = bitmap?.asImageBitmap()
-            state = if (bitmap == null) {
+            val opened = withContext(Dispatchers.IO) { open(uri) }
+            photo = opened
+            state = if (opened == null) {
                 OcrState.Message(R.string.error_image)
             } else {
-                withContext(Dispatchers.Default) { oneAtATime.withLock { read(bitmap) } }
+                withContext(Dispatchers.Default) { oneAtATime.withLock { read(opened.bitmap) } }
             }
         }
     }
@@ -62,9 +66,9 @@ class OcrViewModel(context: Context, uri: Uri?) : ViewModel() {
 
     // Decoding an image from an unknown app can fail in many ways, none of which may crash this one.
     // Only the type of the error is logged: messages may contain file names.
-    private fun open(uri: Uri?): Bitmap? =
+    private fun open(uri: Uri?): Photo? =
         try {
-            uri?.let { loadImage(appContext.contentResolver, it) }
+            uri?.let { loadImage(appContext.contentResolver, it) }?.let { Photo(it, it.hasAlpha() && NativeOcr.needsWhite(it)) }
         } catch (e: Exception) {
             Log.w(TAG, "Cannot open the image: ${e.javaClass.name}")
             null

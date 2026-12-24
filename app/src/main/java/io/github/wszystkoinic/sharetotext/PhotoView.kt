@@ -37,7 +37,6 @@ import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
-import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.withTransform
@@ -85,7 +84,7 @@ private val DOUBLE_TAP_REACH = 48.dp
 /** The photo with its text lit up, fitted into the space that [free] leaves. [reveal] goes from 0 to 1 while the light sweeps over it. */
 @Composable
 fun PhotoView(
-    photo: ImageBitmap,
+    photo: Photo,
     free: PaddingValues,
     words: List<Word>,
     reveal: () -> Float,
@@ -94,11 +93,12 @@ fun PhotoView(
     onCopy: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) = BoxWithConstraints(modifier) {
+    val area = Size(photo.image.width.toFloat(), photo.image.height.toFloat())
     val viewport = with(LocalDensity.current) {
         val direction = LocalLayoutDirection.current
         PhotoViewport(
-            imageWidth = photo.width,
-            imageHeight = photo.height,
+            imageWidth = photo.image.width,
+            imageHeight = photo.image.height,
             left = free.calculateLeftPadding(direction).toPx(),
             top = free.calculateTopPadding().toPx(),
             right = constraints.maxWidth - free.calculateRightPadding(direction).toPx(),
@@ -150,13 +150,15 @@ fun PhotoView(
             }
         },
     ) {
-        onImage(position.placement) { drawImage(photo) }
+        onImage(position.placement) {
+            if (photo.onWhite) drawRect(Color.White, size = area)
+            drawImage(photo.image)
+        }
     }
     if (words.isNotEmpty()) {
         // A layer of its own, so that the text can be cut out of the darkness without cutting the photo.
         Canvas(Modifier.fillMaxSize().graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }) {
             onImage(position.placement) {
-                val area = Size(photo.width.toFloat(), photo.height.toFloat())
                 val diagonal = Offset(area.width, area.height)
                 val start = diagonal * (reveal() * (1 + SHINE_WIDTH) - SHINE_WIDTH)
                 val end = start + diagonal * SHINE_WIDTH

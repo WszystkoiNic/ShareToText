@@ -92,6 +92,18 @@ void throwJava(JNIEnv* env, const char* type, const char* message) {
 
 } // namespace
 
+extern "C" JNIEXPORT jboolean JNICALL
+Java_io_github_wszystkoinic_sharetotext_NativeOcr_needsWhite(JNIEnv* env, jobject, jobject bitmap) {
+    AndroidBitmapInfo info;
+    if (AndroidBitmap_getInfo(env, bitmap, &info) != ANDROID_BITMAP_RESULT_SUCCESS ||
+        info.format != ANDROID_BITMAP_FORMAT_RGBA_8888) {
+        return JNI_FALSE;
+    }
+    PixelLock lock(env, bitmap);
+    return lock.pixels && ocr::pickBackdrop({static_cast<const uint8_t*>(lock.pixels), static_cast<int>(info.width),
+                                             static_cast<int>(info.height), info.stride}) == 1;
+}
+
 // Returns null when cancelled.
 extern "C" JNIEXPORT jobjectArray JNICALL
 Java_io_github_wszystkoinic_sharetotext_NativeOcr_recognize(JNIEnv* env, jobject, jobject bitmap, jobject assetManager,

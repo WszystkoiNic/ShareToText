@@ -49,21 +49,6 @@ inline void readBgr(const uint8_t* p, float backdrop, float weight, float* bgr) 
     bgr[2] += weight * (p[0] + behind);
 }
 
-// Light text without a background of its own disappears on white. The soft edges of letters are the pixels that are
-// partly transparent, so their brightness tells which text it is.
-float pickBackdrop(const Image& image) {
-    uint64_t light = 0, alpha = 0;
-    for (int y = 0; y < image.height; y++) {
-        const uint8_t* p = image.pixels + y * image.stride;
-        for (int x = 0; x < image.width; x++, p += 4) {
-            if (p[3] == 255) continue;
-            light += p[0] + 2 * p[1] + p[2];
-            alpha += 4 * p[3];
-        }
-    }
-    return 2 * light > alpha ? 0 : 1;
-}
-
 // Which source pixels, and how much of each, make up one target pixel when shrinking.
 struct Span {
     int first;
@@ -333,6 +318,28 @@ std::unique_ptr<ncnn::Net> loadNet(const std::string& param, const uint8_t* weig
 }
 
 } // namespace
+
+float pickBackdrop(const Image& image) {
+    uint64_t light = 0, alpha = 0, solidLight = 0, solid = 0;
+    for (int y = 0; y < image.height; y++) {
+        const uint8_t* p = image.pixels + y * image.stride;
+        for (int x = 0; x < image.width; x++, p += 4) {
+            int brightness = p[0] + 2 * p[1] + p[2];
+            if (p[3] == 255) {
+                solidLight += brightness;
+                solid++;
+            } else {
+                light += brightness;
+                alpha += 4 * p[3];
+            }
+        }
+    }
+    if (solid == (uint64_t)image.width * image.height) return 0;
+    // The soft edges of letters are the pixels that are partly transparent, so their brightness tells which text it is.
+    // Images without any, like GIFs, are judged by everything they show.
+    if (alpha == 0) light = solidLight, alpha = 4 * 255 * solid;
+    return 2 * light > alpha ? 0 : 1;
+}
 
 Status recognize(const Image& source, const Models& models, const Options& options,
                  const std::function<bool()>& isCancelled, std::vector<Line>& lines, Timings& timings) {
