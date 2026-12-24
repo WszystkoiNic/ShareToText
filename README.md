@@ -108,4 +108,6 @@ a script that recreates them byte for byte.
 Made by [WszystkoiNic](https://github.com/WszystkoiNic). The code was written with the help of AI, and tested on a real
 phone.
 
+If it saves you some typing, you can [sponsor me on GitHub](https://github.com/sponsors/WszystkoiNic). Thank you!
+
 ShareToText is free software under the [GNU General Public License](LICENSE), version 3 or any later version.
