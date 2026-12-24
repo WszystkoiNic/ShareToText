@@ -3,8 +3,11 @@ package io.github.wszystkoinic.sharetotext
 
 import androidx.compose.animation.core.AnimationState
 import androidx.compose.animation.core.DecayAnimationSpec
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.VectorConverter
+import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.animateDecay
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.rememberSplineBasedDecay
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -44,6 +47,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.AwaitPointerEventScope
 import androidx.compose.ui.input.pointer.PointerEvent
 import androidx.compose.ui.input.pointer.PointerId
+import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.input.pointer.util.addPointerInputChange
@@ -59,6 +63,7 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlin.math.pow
 import kotlin.math.roundToInt
 
 /** How much darker the photo gets around its text. */
@@ -73,6 +78,9 @@ private const val MARGIN = 0.12f
 
 /** How far from a word a long press still selects it. */
 private val REACH = 16.dp
+
+/** How far apart the two taps of a double tap may be. */
+private val DOUBLE_TAP_REACH = 48.dp
 
 /** The photo with its text lit up, fitted into the space that [free] leaves. [reveal] goes from 0 to 1 while the light sweeps over it. */
 @Composable
@@ -112,6 +120,7 @@ fun PhotoView(
 
     Canvas(
         Modifier.fillMaxSize().semantics { contentDescription = description }.pointerInput(position, words) {
+            var lastTap: PointerInputChange? = null
             awaitEachGesture {
                 val down = awaitFirstDown()
                 position.stop()
@@ -130,7 +139,11 @@ fun PhotoView(
                         selecting = false
                     }
                 } else if (moved != null && moved.changes.none { it.pressed }) {
-                    if (!moved.isCancelled()) currentOnSelect(null)
+                    if (!moved.isCancelled()) {
+                        currentOnSelect(null)
+                        if (lastTap?.let { isDoubleTap(it, down) } == true) position.toggleZoom(down.position)
+                        lastTap = down
+                    }
                 } else {
                     moveAndZoom(moved, position)
                 }
@@ -168,7 +181,7 @@ fun PhotoView(
     }
 }
 
-/** Where the photo is now, and the fling that may still be moving it. */
+/** Where the photo is now, and the animation that may still be moving it. */
 @Stable
 private class PhotoPosition(
     private val viewport: PhotoViewport,
@@ -177,14 +190,14 @@ private class PhotoPosition(
 ) {
     var placement by mutableStateOf(viewport.fit)
         private set
-    private var fling: Job? = null
+    private var motion: Job? = null
 
     fun transform(focus: Offset, pan: Offset, zoom: Float) {
         placement = viewport.transform(placement, focus.x, focus.y, pan.x, pan.y, zoom)
     }
 
     fun fling(velocity: Velocity) {
-        fling = scope.launch {
+        motion = scope.launch {
             var last = Offset.Zero
             AnimationState(Offset.VectorConverter, Offset.Zero, Offset(velocity.x, velocity.y)).animateDecay(decay) {
                 transform(Offset.Zero, value - last, 1f)
@@ -193,8 +206,18 @@ private class PhotoPosition(
         }
     }
 
+    fun toggleZoom(point: Offset) {
+        val start = placement
+        val zoom = viewport.doubleTapZoom(start.scale)
+        motion = scope.launch {
+            animate(0f, 1f, animationSpec = spring(stiffness = Spring.StiffnessMediumLow)) { progress, _ ->
+                placement = viewport.transform(start, point.x, point.y, 0f, 0f, zoom.pow(progress))
+            }
+        }
+    }
+
     fun stop() {
-        fling?.cancel()
+        motion?.cancel()
     }
 
     fun wordAt(point: Offset, words: List<Word>, reach: Float = Float.MAX_VALUE): Int? =
@@ -211,6 +234,10 @@ private suspend fun AwaitPointerEventScope.awaitMoveOrUp(start: Offset): Pointer
         } while (finger != null && finger.pressed && (finger.position - start).getDistance() < viewConfiguration.touchSlop)
         event
     }
+
+private fun AwaitPointerEventScope.isDoubleTap(first: PointerInputChange, second: PointerInputChange): Boolean =
+    second.uptimeMillis - first.uptimeMillis < viewConfiguration.doubleTapTimeoutMillis &&
+        (second.position - first.position).getDistance() < DOUBLE_TAP_REACH.toPx()
 
 /** Whether the system took the touch over, for example for a back swipe. Compose reports that as fingers going up. */
 private fun PointerEvent.isCancelled() = changes.any { it.isConsumed }

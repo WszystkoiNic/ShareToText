@@ -8,7 +8,7 @@ import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
@@ -16,19 +16,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.wrapContentWidth
-import androidx.compose.material3.Button
-import androidx.compose.material3.ContainedLoadingIndicator
-import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
-import androidx.compose.material3.HorizontalFloatingToolbar
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -37,14 +28,12 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
@@ -100,8 +89,8 @@ fun PhotoScreen(
         containerColor = Color.Transparent,
         contentWindowInsets = WindowInsets.safeDrawing,
         bottomBar = {
-            Toolbar(
-                text = done?.text,
+            Controls(
+                state = state,
                 onCopyAll = {
                     onCopy(it)
                     close()
@@ -135,9 +124,7 @@ fun PhotoScreen(
                 },
             )
         }
-        Box(Modifier.fillMaxSize().padding(free), contentAlignment = Alignment.BottomCenter) {
-            Status(state, Modifier.graphicsLayer { alpha = shown.value })
-        }
+        Announcement(state, Modifier.padding(free))
     }
     if (sheetOpen && done != null) {
         TextSheet(
@@ -153,56 +140,20 @@ fun PhotoScreen(
     }
 }
 
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+/** Nothing to see: tells screen readers what is going on, also when no button changes. */
 @Composable
-private fun Status(state: OcrState, modifier: Modifier = Modifier) {
+private fun Announcement(state: OcrState, modifier: Modifier = Modifier) {
     val description = when (state) {
         OcrState.Loading -> stringResource(R.string.reading)
         is OcrState.Done -> stringResource(R.string.text_ready)
         is OcrState.Message -> stringResource(state.text)
     }
-    // Stays on the screen even when it shows nothing: screen readers announce its changes.
-    Box(
-        modifier.semantics(mergeDescendants = true) {
+    Spacer(
+        modifier.size(1.dp).semantics {
             liveRegion = LiveRegionMode.Polite
             contentDescription = description
         },
-    ) {
-        when (state) {
-            OcrState.Loading -> ContainedLoadingIndicator()
-            is OcrState.Done -> Unit
-            is OcrState.Message -> Surface(shape = MaterialTheme.shapes.extraLarge) {
-                Text(description, Modifier.padding(horizontal = 20.dp, vertical = 12.dp))
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
-@Composable
-private fun Toolbar(
-    text: String?,
-    onCopyAll: (String) -> Unit,
-    onShowText: () -> Unit,
-    onShare: (String) -> Unit,
-    onClose: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val enabled = text != null
-    HorizontalFloatingToolbar(expanded = true, modifier = modifier) {
-        // Large fonts make the row taller than the icons.
-        val centered = Modifier.align(Alignment.CenterVertically)
-        IconButton(onClick = onClose, modifier = centered) {
-            Icon(painterResource(R.drawable.close), stringResource(R.string.close))
-        }
-        IconButton(onClick = { text?.let(onShare) }, enabled = enabled, modifier = centered) {
-            Icon(painterResource(R.drawable.share), stringResource(R.string.share))
-        }
-        TextButton(onClick = onShowText, enabled = enabled, modifier = centered) { Text(stringResource(R.string.show_text)) }
-        Button(onClick = { text?.let(onCopyAll) }, enabled = enabled, modifier = centered) {
-            Text(stringResource(R.string.copy_all))
-        }
-    }
+    )
 }
 
 /** From 0 to 1. Saved, so that rotating the phone does not play the animation again. */

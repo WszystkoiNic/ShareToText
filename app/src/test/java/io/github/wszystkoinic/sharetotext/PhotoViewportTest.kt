@@ -69,4 +69,18 @@ class PhotoViewportTest {
         assertEquals(0.001f, view.fit.scale, 1e-6f)
         assertEquals(3f, view.transform(view.fit, 0f, 0f, 10f, 10f, 1e6f).scale, 1e-4f)
     }
+
+    @Test
+    fun `a double tap enlarges, and the next one shows the whole photo again`() {
+        val view = viewport(2000, 2000)
+        val close = view.transform(view.fit, 500f, 1100f, 0f, 0f, view.doubleTapZoom(view.fit.scale))
+        assertEquals(1.25f, close.scale, 1e-4f)
+        assertEquals(view.fit, view.transform(close, 100f, 300f, 0f, 0f, view.doubleTapZoom(close.scale)))
+    }
+
+    @Test
+    fun `a double tap makes a long screenshot as wide as the screen`() {
+        val view = viewport(1000, 20000)
+        assertEquals(1f, view.fit.scale * view.doubleTapZoom(view.fit.scale), 1e-4f)
+    }
 }
