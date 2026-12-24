@@ -1,0 +1,26 @@
+Share. To text. The name is the manual.
+
+You are looking at a photo. You tap Share. You have the text.
+
+ShareToText is made to feel like something your phone could always do. It has no icon in the app drawer, no home screen and nothing to set up. It waits in the Share menu, shows up when you share an image, and is gone when you close it.
+
+How to use it:
+
+1. Open a photo or a screenshot in any app and tap Share.
+2. Pick ShareToText. The photo fills the screen and its text lights up.
+3. Hold a word and drag to select more, then tap Copy. Or copy everything with the big button.
+
+Why you may like it:
+
+* Text stays where it is. Select it directly on the photo, also when the photo is tilted.
+* Private by design. The app has no permissions at all, not even internet. Images and text are never saved, logged or sent.
+* Works offline. The recognition models are inside the app.
+* Quick and small. A screenshot takes about 1 second on a fast phone.
+* At home on your phone. Material 3 Expressive, in the colors of your wallpaper.
+* Really free. Open source from top to bottom, no ads, no tracking.
+
+What it reads:
+
+Printed text in the Latin alphabet: screenshots, documents, signs, menus, labels. It is tested with Polish and English. Very long screenshots work too. Handwriting and other alphabets are not supported.
+
+You need Android 12 or newer and a 64-bit ARM processor.

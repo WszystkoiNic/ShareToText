@@ -1,0 +1,5 @@
+First release.
+
+* Share an image, select its text directly on the photo and copy it.
+* Copy, share or show all of the text, with paragraphs, columns and tables in reading order.
+* Works offline and asks for no permissions.

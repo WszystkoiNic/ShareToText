@@ -1,0 +1,1 @@
+Share a photo, get its text: offline OCR that feels built in
