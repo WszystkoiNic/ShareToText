@@ -1,13 +1,13 @@
 <div align="center">
 
-<img src="fastlane/metadata/android/en-US/images/icon.png" width="140" alt="ShareToText icon: a letter T made of dots inside a colorful scanner frame">
+<img src="fastlane/metadata/android/en-US/images/icon.png" width="140" alt="ShareToText icon: three lines of text inside a colorful scanner frame">
 
 # ShareToText
 
-**Share a photo, touch its text.**
+**Share. To text. The name is the manual.**
 
-Offline text recognition for Android, right in the Share menu.<br>
-No account, no internet, not a single permission.
+Text recognition that feels built into your Android phone.<br>
+No app to open, no internet, not a single permission.
 
 [![License: GPL-3.0-or-later](https://img.shields.io/badge/license-GPL--3.0--or--later-8A57FE?style=for-the-badge)](LICENSE)
 ![Android 12+](https://img.shields.io/badge/Android-12+-2F9C82?style=for-the-badge&logo=android&logoColor=white)
@@ -24,14 +24,18 @@ No account, no internet, not a single permission.
 
 </div>
 
+## Not another app to open
+
+You are looking at a photo. You tap **Share**. You have the text.
+
+ShareToText is made to feel like something your phone could always do. It has no icon in the app drawer, no home screen
+and nothing to set up. It waits in the Share menu, shows up when you share an image, and is gone when you close it.
+
 ## How to use it
 
 1. Open a photo or a screenshot in any app and tap **Share**.
 2. Pick **ShareToText**. The photo fills the screen and its text lights up.
 3. Hold a word and drag to select more, then tap **Copy**. Or copy everything with the big button.
-
-There is no icon in the app drawer and nothing to set up. The app is there when you share an image, and gone when you
-close it.
 
 ## Why you may like it
 
