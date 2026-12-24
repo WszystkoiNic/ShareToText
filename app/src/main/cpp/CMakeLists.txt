@@ -41,6 +41,10 @@ set(NCNN_SIMPLEOMP ON CACHE BOOL "" FORCE)
 if(ANDROID)
     # ncnn links -lpthread with SIMPLEOMP, but bionic has pthread inside libc and ships no such library.
     add_library(pthread INTERFACE)
+    # The library has to come out the same on every computer, so that F-Droid can check that a release was built from this
+    # source. The NDK turns debug info on, and with OpenMP that leaves the full path of every source file in the result.
+    add_compile_options(-g0)
+    add_link_options(LINKER:--build-id=none)
 endif()
 if(NOT CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64|arm64")
     # x86 is only for testing, so skip the variants for newer CPUs, which take very long to compile.
