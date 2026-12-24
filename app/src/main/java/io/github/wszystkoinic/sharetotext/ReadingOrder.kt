@@ -18,6 +18,12 @@ private const val LIST_GAP = 8f
 /** Pieces with a smaller gap between them are one line that was read in parts. */
 private const val PIECE_GAP = 0.5f
 
+/** A wider space inside a line is the gap between two columns or cells. Spaces between words stay below 0.9. */
+private const val WIDE_SPACE = 1.2f
+
+/** Two long pieces have to overlap by this much instead, because lines of neighboring columns can almost touch. */
+private const val LONG_PIECE_OVERLAP = 0.25f
+
 /** Shorter lines are measured too roughly to tell in which direction they run. */
 private const val STEADY_LINE = 4f
 
@@ -34,8 +40,9 @@ private const val PROSE_LINES = 3
  * Puts recognized lines in the order a person would read them, as paragraphs made of rows. A row has several lines
  * where they belong side by side, like a dish and its price. Columns of text are read one after the other.
  */
-fun readingOrder(lines: List<OcrLine>): List<List<List<OcrLine>>> {
-    if (lines.isEmpty()) return emptyList()
+fun readingOrder(recognized: List<OcrLine>): List<List<List<OcrLine>>> {
+    if (recognized.isEmpty()) return emptyList()
+    val lines = recognized.flatMap(::splitAtWideSpaces)
     val turns = quarterTurns(lines)
     val corners = lines.map { turned(it.corners, turns) }
     // In a tilted photo the right end of one row can be lower than the left end of the next.
@@ -50,6 +57,28 @@ fun readingOrder(lines: List<OcrLine>): List<List<List<OcrLine>>> {
         last = block
     }
     return paragraphs.map { rows -> rows.map { row -> row.flatMap { it.lines } } }
+}
+
+/** Undoes that narrow columns next to each other were taken for one line. */
+private fun splitAtWideSpaces(line: OcrLine): List<OcrLine> {
+    val (text, corners, positions) = Triple(line.text, line.corners, line.positions)
+    val width = hypot(corners[2] - corners[0], corners[3] - corners[1])
+    val height = hypot(corners[6] - corners[0], corners[7] - corners[1])
+    val neighbors = text.indices.filterNot { text[it].isWhitespace() }.zipWithNext()
+    fun step(pair: Pair<Int, Int>) = positions[pair.second] - positions[pair.first]
+    val (insideWords, betweenWords) = neighbors.partition { (a, b) -> b == a + 1 }
+    if (insideWords.isEmpty()) return listOf(line)
+    val charWidth = insideWords.map(::step).median()
+    val gaps = betweenWords.filter { (step(it) - charWidth) * width > WIDE_SPACE * height }
+    if (gaps.isEmpty()) return listOf(line)
+    val starts = listOf(0) + gaps.map { it.second }
+    val ends = gaps.map { it.first } + text.lastIndex
+    return starts.zip(ends) { start, end ->
+        val from = if (start == 0) 0f else positions[start] - charWidth / 2
+        val to = if (end == text.lastIndex) 1f else positions[end] + charWidth / 2
+        val inside = FloatArray(end - start + 1) { (positions[start + it] - from) / (to - from) }
+        OcrLine(text.substring(start, end + 1), slice(corners, from, to), inside)
+    }
 }
 
 /** How often the page has to be turned left by 90 degrees until most of its text runs from left to right. */
@@ -106,6 +135,13 @@ private class Box(
     fun widthSharedWith(other: Box) = minOf(right, other.right) - maxOf(left, other.left)
     fun isAboveOrBelow(other: Box) = widthSharedWith(other) >= 0.5f * minOf(width, other.width)
 
+    /** Whether [next] can be the next line of the same paragraph. */
+    fun isRightAbove(next: Box): Boolean {
+        val smaller = minOf(height, next.height)
+        return !isVertical && !next.isVertical && isAboveOrBelow(next) && maxOf(height, next.height) < 2 * smaller &&
+            next.top - bottom < LINE_GAP * smaller && next.middle - middle > 0.5f * smaller
+    }
+
     /** How much higher or lower [other] is in the same row, or null if it is in another one. */
     fun shiftInRow(other: Box): Float? {
         if (isVertical || other.isVertical || isAboveOrBelow(other)) return null
@@ -145,7 +181,8 @@ private fun joinPieces(boxes: List<Box>): List<Box> {
     val joined = mutableListOf<Box>()
     for (box in boxes.sortedBy { it.left }) {
         val i = joined.indexOfFirst {
-            -it.widthSharedWith(box) < PIECE_GAP * minOf(it.height, box.height) && it.shiftInRow(box) != null
+            val gap = if (it.isLong && box.isLong) -LONG_PIECE_OVERLAP else PIECE_GAP
+            -it.widthSharedWith(box) < gap * minOf(it.height, box.height) && it.shiftInRow(box) != null
         }
         if (i >= 0) joined[i] += box else joined += box
     }
@@ -245,20 +282,19 @@ private class Block(val boxes: List<Box>) {
         isProse && 2 * neighbors.size < boxes.size && 2 * neighbors.count { it.isLong } >= neighbors.size
 }
 
+/** Whether a sentence next to [below] is right below [line] too. */
+private fun isAboveColumns(line: Box, below: Box, boxes: List<Box>) =
+    below.isLong && boxes.any { it.isLong && it.widthSharedWith(below) < 0 && line.isRightAbove(it) }
+
 /** Collects lines that are right below each other. */
 private fun stack(boxes: List<Box>): List<Block> {
     val stacks = mutableListOf<MutableList<Box>>()
     for (box in boxes.sortedBy { it.middle }) {
-        val above = stacks.filter {
-            val last = it.last()
-            val height = minOf(last.height, box.height)
-            !last.isVertical && !box.isVertical && last.isAboveOrBelow(box) &&
-                box.top - last.bottom < LINE_GAP * height && box.middle - last.middle > 0.5f * height &&
-                maxOf(last.height, box.height) < 2 * height
-        }
+        val above = stacks.filter { it.last().isRightAbove(box) }
         // A line below several columns belongs to none of them, unless the others are only parts of the widest one.
         val stack = above.maxByOrNull { it.right - it.left }?.takeIf { widest ->
-            above.all { it.left >= widest.left - box.height && it.right <= widest.right + box.height }
+            above.all { it.left >= widest.left - box.height && it.right <= widest.right + box.height } &&
+                !isAboveColumns(widest.last(), box, boxes)
         }
         if (stack != null) stack += box else stacks += mutableListOf(box)
     }

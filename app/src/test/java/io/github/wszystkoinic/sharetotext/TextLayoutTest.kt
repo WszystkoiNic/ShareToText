@@ -200,10 +200,41 @@ class TextLayoutTest {
     }
 
     @Test
+    fun `text right above two columns is read before both`() {
+        val lines = column("b", 440, 24) + column("a", 0, 26) + line("wstęp", 0, 0, 840, 20)
+        assertEquals("wstęp\n\n${columnText("a")}\n\n${columnText("b")}", joinLines(lines))
+    }
+
+    @Test
     fun `one line that reaches the next column does not mix them`() {
         val lines = column("a", 0, 0).toMutableList() + column("b", 440, 0)
         val text = joinLines(lines.map { if (it.text == "a4") line("a4", 0, 96, 435, 116) else it })
-        assertEquals("a0\na1\na2\na3\n\nb0\nb1\nb2\nb3\n\na4 b4", text)
+        assertEquals("${columnText("a")}\n\n${columnText("b")}", text)
+    }
+
+    @Test
+    fun `lines that were read across two columns are split`() {
+        // 40 characters of 10 pixels, a gap of 40 pixels and again 40 characters.
+        val positions = FloatArray(81) { (if (it < 40) it * 10 + 5 else if (it == 40) 420 else (it - 41) * 10 + 445) / 840f }
+        val lines = (0 until 4).map {
+            OcrLine("a".repeat(40) + " " + "b".repeat(40), line("", 0, it * 24, 840, it * 24 + 20).corners, positions)
+        }
+        val words = layOutWords(lines)
+        assertEquals("aaaabbbb", words.joinToString("") { it.text.take(1) })
+        assertArrayEquals(floatArrayOf(0f, 0f, 400f, 0f, 400f, 20f, 0f, 20f), words[0].corners, 0.1f)
+        assertArrayEquals(floatArrayOf(440f, 0f, 840f, 0f, 840f, 20f, 440f, 20f), words[4].corners, 0.1f)
+    }
+
+    @Test
+    fun `columns that almost touch stay apart`() {
+        val lines = column("a", 0, 0) + column("b", 402, 3)
+        assertEquals("${columnText("a")}\n\n${columnText("b")}", joinLines(lines))
+    }
+
+    @Test
+    fun `a line that was read in two overlapping pieces is one row`() {
+        val lines = listOf(line("początek", 0, 0, 400, 20), line("koniec", 390, 1, 800, 21), line("dalej", 0, 24, 780, 44))
+        assertEquals("początek koniec\ndalej", joinLines(lines))
     }
 
     @Test

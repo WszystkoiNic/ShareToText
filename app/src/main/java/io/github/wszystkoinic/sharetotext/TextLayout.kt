@@ -33,7 +33,7 @@ private fun splitIntoWords(line: OcrLine, lineIndex: Int, row: Int, paragraph: I
 }
 
 /** The part of a quad between two positions along the line, where 0 is its left and 1 its right edge. */
-private fun slice(corners: FloatArray, from: Float, to: Float): FloatArray {
+fun slice(corners: FloatArray, from: Float, to: Float): FloatArray {
     fun top(i: Int, at: Float) = corners[i] + (corners[2 + i] - corners[i]) * at
     fun bottom(i: Int, at: Float) = corners[6 + i] + (corners[4 + i] - corners[6 + i]) * at
     return floatArrayOf(
