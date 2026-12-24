@@ -211,6 +211,7 @@ ncnn::Mat recognizerInput(const Image& image, const Quad& quad, int width, int p
 struct Reading {
     std::string text;
     float confidence = 0;
+    std::vector<float> positions;
 };
 
 class LineReader {
@@ -240,7 +241,9 @@ private:
             if (!readOnce(quad, stretchedWidth, stretched)) return false;
             if (stretched.confidence > reading.confidence) reading = std::move(stretched);
         }
-        if (reading.confidence > line.confidence) line = {std::move(reading.text), reading.confidence, quad};
+        if (reading.confidence > line.confidence) {
+            line = {std::move(reading.text), reading.confidence, quad, std::move(reading.positions)};
+        }
         return true;
     }
 
@@ -251,8 +254,9 @@ private:
 
     bool readOnce(const Quad& quad, int width, Reading& reading) {
         ncnn::Mat output;
+        int paddedWidth = std::max(width, LINE_HEIGHT);
         {
-            ncnn::Mat input = recognizerInput(image, quad, width, std::max(width, LINE_HEIGHT));
+            ncnn::Mat input = recognizerInput(image, quad, width, paddedWidth);
             ncnn::Extractor extractor = net.create_extractor();
             extractor.set_blob_allocator(&blobs);
             extractor.set_workspace_allocator(&workspace);
@@ -267,6 +271,8 @@ private:
             int best = (int)(std::max_element(scores, scores + output.w) - scores);
             if (best != 0 && best != previous) {
                 reading.text += classes[best];
+                // Steps are spread evenly over the padded input.
+                reading.positions.push_back(std::min(1.f, (step + 0.5f) / output.h * paddedWidth / width));
                 sum += scores[best];
                 letters++;
             }

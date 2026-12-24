@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- See-through window: only the sheet is drawn over the app the image was shared from. -->
+    <!-- See-through window: the photo fades in and out over the app it was shared from. -->
     <style name="Theme.ShareToText" parent="android:Theme.DeviceDefault.DayNight">
         <item name="android:windowNoTitle">true</item>
         <item name="android:windowActionBar">false</item>

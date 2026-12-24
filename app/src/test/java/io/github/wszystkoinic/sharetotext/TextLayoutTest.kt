@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package io.github.wszystkoinic.sharetotext
 
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Test
 
 class TextLayoutTest {
@@ -11,7 +13,13 @@ class TextLayoutTest {
             left.toFloat(), top.toFloat(), right.toFloat(), (top + tilt).toFloat(),
             right.toFloat(), (bottom + tilt).toFloat(), left.toFloat(), bottom.toFloat(),
         ),
+        evenly(text),
     )
+
+    /** All characters equally wide. */
+    private fun evenly(text: String) = FloatArray(text.length) { (it + 0.5f) / text.length }
+
+    private fun joinLines(lines: List<OcrLine>) = layOutWords(lines).joinToText()
 
     @Test
     fun `no lines give empty text`() {
@@ -68,12 +76,56 @@ class TextLayoutTest {
 
     @Test
     fun `vertical text is a row of its own`() {
-        val vertical = OcrLine("PIONOWO", floatArrayOf(0f, 200f, 0f, 0f, 20f, 0f, 20f, 200f))
+        val vertical = OcrLine("PIONOWO", floatArrayOf(0f, 200f, 0f, 0f, 20f, 0f, 20f, 200f), evenly("PIONOWO"))
         assertEquals("a\nPIONOWO\nb", joinLines(listOf(line("a", 50, 80, 150, 100), vertical, line("b", 50, 110, 150, 130))))
     }
 
     @Test
     fun `spaces around a line are dropped`() {
         assertEquals("tekst", joinLines(listOf(line(" tekst ", 0, 0, 100, 20))))
+    }
+
+    @Test
+    fun `a line is split into words where its characters are`() {
+        val words = layOutWords(listOf(line("ab cde", 0, 0, 600, 100)))
+        assertEquals(listOf("ab", "cde"), words.map { it.text })
+        assertArrayEquals(floatArrayOf(0f, 0f, 200f, 0f, 200f, 100f, 0f, 100f), words[0].corners, 0.1f)
+        assertArrayEquals(floatArrayOf(300f, 0f, 600f, 0f, 600f, 100f, 300f, 100f), words[1].corners, 0.1f)
+    }
+
+    @Test
+    fun `words of a vertical line follow its direction`() {
+        val line = OcrLine("ab cde", floatArrayOf(0f, 600f, 0f, 0f, 100f, 0f, 100f, 600f), evenly("ab cde"))
+        val words = layOutWords(listOf(line))
+        assertArrayEquals(floatArrayOf(0f, 600f, 0f, 400f, 100f, 400f, 100f, 600f), words[0].corners, 0.1f)
+    }
+
+    @Test
+    fun `a single character takes the whole line`() {
+        assertArrayEquals(line("5", 0, 0, 20, 30).corners, layOutWords(listOf(line("5", 0, 0, 20, 30)))[0].corners, 0.1f)
+    }
+
+    @Test
+    fun `selected words keep their line breaks`() {
+        val words = layOutWords(listOf(line("jeden dwa", 0, 0, 90, 20), line("trzy cztery", 0, 40, 110, 60)))
+        assertEquals("dwa\ntrzy", words.subList(1, 3).joinToText())
+    }
+
+    @Test
+    fun `a selection has one outline per line, without gaps between words`() {
+        val words = layOutWords(listOf(line("ab cd ef", 0, 0, 800, 100), line("gh", 0, 200, 200, 300)))
+        val outlines = words.subList(1, 4).outlines()
+        assertEquals(2, outlines.size)
+        assertArrayEquals(floatArrayOf(300f, 0f, 800f, 0f, 800f, 100f, 300f, 100f), outlines[0], 0.1f)
+    }
+
+    @Test
+    fun `the nearest word is found, but only within reach`() {
+        val words = layOutWords(listOf(line("ab cd", 0, 0, 500, 100), line("ef", 0, 200, 200, 300)))
+        assertEquals(1, words.nearest(400f, 50f, 0f))
+        assertEquals(0, words.nearest(100f, 120f, 30f))
+        assertNull(words.nearest(100f, 150f, 30f))
+        assertEquals(2, words.nearest(300f, 900f))
+        assertNull(emptyList<Word>().nearest(0f, 0f))
     }
 }

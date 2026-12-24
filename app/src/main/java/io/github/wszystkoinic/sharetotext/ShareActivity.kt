@@ -4,19 +4,21 @@ package io.github.wszystkoinic.sharetotext
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
+import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Parcelable
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 
-/** The whole app: opened from the share menu with an image, shows its text in a sheet over the previous app. */
+/** The whole app: opened from the share menu with an image, shows it with its text ready to be selected. */
 class ShareActivity : ComponentActivity() {
     private val viewModel: OcrViewModel by viewModels {
         viewModelFactory { initializer { OcrViewModel(this@ShareActivity, sharedImage()) } }
@@ -24,11 +26,20 @@ class ShareActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
-        window.setBlurBehind(true)
+        // The screen is black in the light theme too.
+        val bars = SystemBarStyle.dark(Color.TRANSPARENT)
+        enableEdgeToEdge(statusBarStyle = bars, navigationBarStyle = bars)
         setContent {
             AppTheme {
-                OcrSheet(state = viewModel.state, onCopy = ::copy, onShare = ::share, onDismissed = ::finish)
+                PhotoScreen(
+                    photo = viewModel.photo,
+                    state = viewModel.state,
+                    selection = viewModel.selection,
+                    onSelect = { viewModel.selection = it },
+                    onCopy = ::copy,
+                    onShare = ::share,
+                    onClosed = ::finish,
+                )
             }
         }
     }

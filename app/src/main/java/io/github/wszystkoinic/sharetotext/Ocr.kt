@@ -9,9 +9,10 @@ import java.nio.ByteBuffer
  * One line of text and where it is in the image.
  *
  * [corners] holds x, y of the top left, top right, bottom right and bottom left corner in reading direction,
- * so it also describes tilted and vertical lines.
+ * so it also describes tilted and vertical lines. [positions] holds the middle of each char of [text] along the line,
+ * from 0 (left edge) to 1 (right edge).
  */
-class OcrLine(val text: String, val corners: FloatArray)
+class OcrLine(val text: String, val corners: FloatArray, val positions: FloatArray)
 
 internal object NativeOcr {
     init {

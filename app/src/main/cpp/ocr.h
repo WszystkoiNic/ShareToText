@@ -30,6 +30,8 @@ struct Line {
     std::string text; // UTF-8
     float confidence;
     Quad quad;
+    // Middle of each character along the line, from 0 (left edge of the quad) to 1 (right edge).
+    std::vector<float> positions;
 };
 
 // The weight buffers must stay valid until recognize() returns.

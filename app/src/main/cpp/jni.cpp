@@ -54,7 +54,7 @@ private:
 jobjectArray toJava(JNIEnv* env, const std::vector<ocr::Line>& lines) {
     jclass type = env->FindClass("io/github/wszystkoinic/sharetotext/OcrLine");
     if (!type) return nullptr;
-    jmethodID create = env->GetMethodID(type, "<init>", "(Ljava/lang/String;[F)V");
+    jmethodID create = env->GetMethodID(type, "<init>", "(Ljava/lang/String;[F[F)V");
     if (!create) return nullptr;
     jobjectArray result = env->NewObjectArray(static_cast<jsize>(lines.size()), type, nullptr);
     if (!result) return nullptr;
@@ -62,17 +62,22 @@ jobjectArray toJava(JNIEnv* env, const std::vector<ocr::Line>& lines) {
         // The charset has no characters outside the BMP, so UTF-8 equals the modified UTF-8 that JNI expects.
         jstring string = env->NewStringUTF(lines[i].text.c_str());
         jfloatArray corners = env->NewFloatArray(8);
-        if (!string || !corners) return nullptr;
+        // One per char of the string, see above.
+        const std::vector<float>& middles = lines[i].positions;
+        jfloatArray positions = env->NewFloatArray(static_cast<jsize>(middles.size()));
+        if (!string || !corners || !positions) return nullptr;
+        env->SetFloatArrayRegion(positions, 0, static_cast<jsize>(middles.size()), middles.data());
         float xy[8];
         for (int k = 0; k < 4; k++) {
             xy[2 * k] = lines[i].quad.p[k].x;
             xy[2 * k + 1] = lines[i].quad.p[k].y;
         }
         env->SetFloatArrayRegion(corners, 0, 8, xy);
-        jobject line = env->NewObject(type, create, string, corners);
+        jobject line = env->NewObject(type, create, string, corners, positions);
         if (!line) return nullptr;
         env->SetObjectArrayElement(result, static_cast<jsize>(i), line);
         env->DeleteLocalRef(line);
+        env->DeleteLocalRef(positions);
         env->DeleteLocalRef(corners);
         env->DeleteLocalRef(string);
     }

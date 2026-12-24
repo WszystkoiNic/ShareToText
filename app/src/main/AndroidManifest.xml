@@ -18,7 +18,7 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.ShareToText">
 
-        <!-- The empty taskAffinity keeps the sheet out of any older task of this app. -->
+        <!-- The empty taskAffinity keeps the photo out of any older task of this app. -->
         <activity
             android:name=".ShareActivity"
             android:excludeFromRecents="true"

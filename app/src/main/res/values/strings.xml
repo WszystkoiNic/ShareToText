@@ -2,10 +2,14 @@
 <resources>
     <string name="app_name">ShareToText</string>
     <string name="reading">Reading text…</string>
+    <string name="text_ready">Text ready</string>
+    <string name="photo">Shared image</string>
     <string name="no_text">No text found in this image</string>
     <string name="error_image">This image can\'t be opened</string>
     <string name="error_ocr">Something went wrong while reading the text</string>
     <string name="copy">Copy</string>
+    <string name="copy_all">Copy all</string>
+    <string name="show_text">Show text</string>
     <string name="share">Share</string>
     <string name="close">Close</string>
     <string name="copied">Text copied</string>

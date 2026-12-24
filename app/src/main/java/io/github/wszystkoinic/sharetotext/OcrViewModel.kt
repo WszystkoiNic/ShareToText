@@ -2,12 +2,15 @@
 package io.github.wszystkoinic.sharetotext
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.net.Uri
 import android.util.Log
 import androidx.annotation.StringRes
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
@@ -17,21 +20,36 @@ import java.nio.ByteBuffer
 
 sealed interface OcrState {
     data object Loading : OcrState
-    data class Done(val text: String) : OcrState
+    class Done(val words: List<Word>) : OcrState {
+        val text = words.joinToText()
+    }
     data class Message(@param:StringRes val text: Int) : OcrState
 }
 
-/** Reads one image. Survives rotation, and stops working when the sheet is closed. */
+/** Opens and reads one image. Survives rotation, and stops working when the photo is closed. */
 class OcrViewModel(context: Context, uri: Uri?) : ViewModel() {
+    /** Ready long before the text is. Never recycled by hand, because the screen and the OCR use it at the same time. */
+    var photo: ImageBitmap? by mutableStateOf(null)
+        private set
+
     var state: OcrState by mutableStateOf(OcrState.Loading)
         private set
+
+    /** Indices of the selected words. */
+    var selection: IntRange? by mutableStateOf(null)
 
     private val appContext = context.applicationContext
     private val cancelFlag = ByteBuffer.allocateDirect(1)
 
     init {
         viewModelScope.launch {
-            state = withContext(Dispatchers.Default) { read(uri) }
+            val bitmap = withContext(Dispatchers.IO) { open(uri) }
+            photo = bitmap?.asImageBitmap()
+            state = if (bitmap == null) {
+                OcrState.Message(R.string.error_image)
+            } else {
+                withContext(Dispatchers.Default) { read(bitmap) }
+            }
         }
     }
 
@@ -39,34 +57,33 @@ class OcrViewModel(context: Context, uri: Uri?) : ViewModel() {
         cancelFlag.put(0, 1)
     }
 
-    // Decoding an image from an unknown app can fail in many ways, none of which may crash the sheet.
+    // Decoding an image from an unknown app can fail in many ways, none of which may crash this one.
     // Only the type of the error is logged: messages may contain file names.
-    private fun read(uri: Uri?): OcrState {
-        val bitmap = try {
-            loadImage(appContext.contentResolver, uri ?: return OcrState.Message(R.string.error_image))
+    private fun open(uri: Uri?): Bitmap? =
+        try {
+            uri?.let { loadImage(appContext.contentResolver, it) }
         } catch (e: Exception) {
             Log.w(TAG, "Cannot open the image: ${e.javaClass.name}")
-            return OcrState.Message(R.string.error_image)
+            null
         } catch (_: OutOfMemoryError) {
-            return OcrState.Message(R.string.error_image)
+            null
         }
-        return try {
+
+    private fun read(bitmap: Bitmap): OcrState =
+        try {
             val threads = Runtime.getRuntime().availableProcessors().coerceIn(1, MAX_THREADS)
             val lines = NativeOcr.recognize(bitmap, appContext.assets, threads, cancelFlag)
             when {
                 lines == null -> OcrState.Loading
                 lines.isEmpty() -> OcrState.Message(R.string.no_text)
-                else -> OcrState.Done(joinLines(lines.asList()))
+                else -> OcrState.Done(layOutWords(lines.asList()))
             }
         } catch (e: IllegalStateException) {
             Log.w(TAG, "Cannot read the text: ${e.javaClass.name}")
             OcrState.Message(R.string.error_ocr)
         } catch (_: OutOfMemoryError) {
             OcrState.Message(R.string.error_ocr)
-        } finally {
-            bitmap.recycle()
         }
-    }
 
     private companion object {
         const val TAG = "ShareToText"

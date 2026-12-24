@@ -33,11 +33,12 @@ fun loadImage(resolver: ContentResolver, uri: Uri): Bitmap {
             decoder.setTargetSize(targetWidth, targetHeight)
         }
     }
-    if (bitmap.config == Bitmap.Config.ARGB_8888) return bitmap
+    // Without smaller copies of the pixels, small print looks jagged when the whole photo is on the screen.
+    if (bitmap.config == Bitmap.Config.ARGB_8888) return bitmap.apply { setHasMipMap(true) }
     // HDR images decode to 10 or 16 bits per channel.
     val converted = bitmap.copy(Bitmap.Config.ARGB_8888, false) ?: throw IOException("cannot convert pixels")
     bitmap.recycle()
-    return converted
+    return converted.apply { setHasMipMap(true) }
 }
 
 /** Smallest n for which keeping every n-th pixel in both directions leaves at most [maxPixels]. */

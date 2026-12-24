@@ -55,6 +55,8 @@ int main(int argc, char** argv) {
             const ocr::Line& l = lines[i];
             printf("%s{\"text\":%s,\"conf\":%.3f,\"box\":[", i ? "," : "", quoted(l.text).c_str(), l.confidence);
             for (int k = 0; k < 4; k++) printf("%s[%.1f,%.1f]", k ? "," : "", l.quad.p[k].x, l.quad.p[k].y);
+            printf("],\"pos\":[");
+            for (size_t k = 0; k < l.positions.size(); k++) printf("%s%.4f", k ? "," : "", l.positions[k]);
             printf("]}");
         }
         printf("]}\n");
