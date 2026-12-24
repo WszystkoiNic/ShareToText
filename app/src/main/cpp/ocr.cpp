@@ -25,7 +25,7 @@ constexpr int MIN_IMAGE_SIDE = 16;
 constexpr int TILE_OVERLAP = 192;
 
 constexpr int LINE_HEIGHT = 48;
-constexpr int MAX_LINE_WIDTH = 3200;
+constexpr int MAX_LINE_WIDTH = 6400;
 // Unsure lines are read again stretched: condensed letters need more recognition steps.
 constexpr float RETRY_BELOW = 0.93f;
 constexpr float RETRY_STRETCH = 1.5f;
@@ -124,7 +124,7 @@ Status detect(const Image& image, const ncnn::Net& net, int maxTilePixels, const
     float scale = std::min(1.f, std::max(DETECTOR_LONG_SIDE / longSide, DETECTOR_MIN_SHORT_SIDE / shortSide));
     int width = roundToStride(image.width * scale), height = roundToStride(image.height * scale);
 
-    // The detector needs roughly 200 bytes of memory per pixel, so big images go through it in overlapping tiles.
+    // The detector needs hundreds of bytes of memory per pixel, so big images go through it in overlapping tiles.
     // Tiles are joined as probability maps, not as boxes: a line that crosses a seam stays in one piece.
     bool tall = height >= width;
     int length = tall ? height : width, across = tall ? width : height;
@@ -224,26 +224,32 @@ public:
         float height = std::max(distance(quad.p[0], quad.p[3]), distance(quad.p[1], quad.p[2]));
         if (std::min(width, height) < 4) return true;
         const Point* p = quad.p;
-        if (height < 1.5f * width) return readBest(quad, line);
-        // Vertical: could be turned either way, so read both and keep the surer one.
+        // Only a single narrow character like "1" is taller than wide without being vertical text.
+        if (height < 3 * width && !readBest(quad, line)) return false;
+        if (height < 1.5f * width) return true;
+        // Vertical text could be turned either way, the surest reading stays.
         return readBest({{p[1], p[2], p[3], p[0]}}, line) && readBest({{p[3], p[0], p[1], p[2]}}, line);
     }
 
 private:
     bool readBest(const Quad& quad, Line& line) {
         Reading reading, stretched;
-        if (!readOnce(quad, 1, reading)) return false;
-        if (reading.confidence < RETRY_BELOW) {
-            if (!readOnce(quad, RETRY_STRETCH, stretched)) return false;
+        int width = inputWidth(quad, 1), stretchedWidth = inputWidth(quad, RETRY_STRETCH);
+        if (!readOnce(quad, width, reading)) return false;
+        if (reading.confidence < RETRY_BELOW && stretchedWidth > width) {
+            if (!readOnce(quad, stretchedWidth, stretched)) return false;
             if (stretched.confidence > reading.confidence) reading = std::move(stretched);
         }
         if (reading.confidence > line.confidence) line = {std::move(reading.text), reading.confidence, quad};
         return true;
     }
 
-    bool readOnce(const Quad& quad, float stretch, Reading& reading) {
+    static int inputWidth(const Quad& quad, float stretch) {
         float ratio = distance(quad.p[0], quad.p[1]) / distance(quad.p[0], quad.p[3]);
-        int width = (int)std::clamp(std::ceil(LINE_HEIGHT * ratio * stretch), 16.f, (float)MAX_LINE_WIDTH);
+        return (int)std::clamp(std::ceil(LINE_HEIGHT * ratio * stretch), 16.f, (float)MAX_LINE_WIDTH);
+    }
+
+    bool readOnce(const Quad& quad, int width, Reading& reading) {
         ncnn::Mat output;
         {
             ncnn::Mat input = recognizerInput(image, quad, width, std::max(width, LINE_HEIGHT));

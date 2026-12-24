@@ -7,6 +7,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Parcelable
 import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -34,12 +35,13 @@ class ShareActivity : ComponentActivity() {
     }
 
     private fun sharedImage(): Uri? =
-        if (Build.VERSION.SDK_INT >= 34) {
-            // The typed getParcelableExtra of Android 13 can crash, it was fixed in 14.
-            intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
-        } else {
+        try {
+            // The replacement for this deprecated method can crash on Android 13.
             @Suppress("DEPRECATION")
-            intent.getParcelableExtra(Intent.EXTRA_STREAM)
+            intent.getParcelableExtra<Parcelable>(Intent.EXTRA_STREAM) as? Uri
+        } catch (_: RuntimeException) {
+            // Any app can send an intent whose extras cannot be unpacked here.
+            null
         }
 
     private fun copy(text: String) {

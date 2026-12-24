@@ -43,7 +43,7 @@ struct Models {
 
 struct Options {
     int threads = 4;
-    int maxTilePixels = 1500000;
+    int maxTilePixels = 1600000;
 };
 
 struct Timings {

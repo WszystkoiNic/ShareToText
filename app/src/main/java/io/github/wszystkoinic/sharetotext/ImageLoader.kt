@@ -7,6 +7,7 @@ import android.graphics.ColorSpace
 import android.graphics.ImageDecoder
 import android.net.Uri
 import java.io.IOException
+import kotlin.math.ceil
 import kotlin.math.sqrt
 
 /** 24 megapixels take 96 MB. A 12 Mpx photo fits, and a very long screenshot keeps readable text. */
@@ -21,8 +22,16 @@ fun loadImage(resolver: ContentResolver, uri: Uri): Bitmap {
         // Native code reads the pixels directly.
         decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
         decoder.setTargetColorSpace(ColorSpace.get(ColorSpace.Named.SRGB))
-        val (width, height) = fitPixels(info.size.width, info.size.height, MAX_PIXELS)
-        if (width != info.size.width || height != info.size.height) decoder.setTargetSize(width, height)
+        val (width, height) = info.size.width to info.size.height
+        val pixels = width.toLong() * height
+        if (pixels > 2 * MAX_PIXELS) {
+            // Skips pixels while decoding, so the full size never has to fit in memory.
+            decoder.setTargetSampleSize(sampleSize(pixels, MAX_PIXELS))
+        } else if (pixels > MAX_PIXELS) {
+            // Sharper, but decodes at full size first.
+            val (targetWidth, targetHeight) = fitPixels(width, height, MAX_PIXELS)
+            decoder.setTargetSize(targetWidth, targetHeight)
+        }
     }
     if (bitmap.config == Bitmap.Config.ARGB_8888) return bitmap
     // HDR images decode to 10 or 16 bits per channel.
@@ -30,6 +39,9 @@ fun loadImage(resolver: ContentResolver, uri: Uri): Bitmap {
     bitmap.recycle()
     return converted
 }
+
+/** Smallest n for which keeping every n-th pixel in both directions leaves at most [maxPixels]. */
+internal fun sampleSize(pixels: Long, maxPixels: Long): Int = ceil(sqrt(pixels.toDouble() / maxPixels)).toInt()
 
 /** Largest size with the same proportions that has at most [maxPixels] pixels. */
 internal fun fitPixels(width: Int, height: Int, maxPixels: Long): Pair<Int, Int> {

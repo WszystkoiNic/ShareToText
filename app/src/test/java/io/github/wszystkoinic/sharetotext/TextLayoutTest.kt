@@ -49,6 +49,30 @@ class TextLayoutTest {
     }
 
     @Test
+    fun `lines of a strongly tilted photo stay separate`() {
+        val lines = (0 until 5).map { line("$it", 0, it * 40, 1000, it * 40 + 30, tilt = 52) }
+        assertEquals("0\n1\n2\n3\n4", joinLines(lines))
+    }
+
+    @Test
+    fun `pieces of one tilted row stay together`() {
+        val lines = listOf(line("4,00", 800, 42, 1000, 72, tilt = 10), line("Kawa", 0, 0, 200, 30, tilt = 10), line("Herbata", 0, 40, 200, 70, tilt = 10))
+        assertEquals("Kawa 4,00\nHerbata", joinLines(lines))
+    }
+
+    @Test
+    fun `a tall price does not swallow the lines next to it`() {
+        val lines = listOf(line("Kawa", 0, 0, 100, 25), line("Herbata", 0, 60, 100, 85), line("99", 200, 0, 400, 200), line("Sok", 0, 150, 100, 175))
+        assertEquals("Kawa\nHerbata\n99\nSok", joinLines(lines))
+    }
+
+    @Test
+    fun `vertical text is a row of its own`() {
+        val vertical = OcrLine("PIONOWO", floatArrayOf(0f, 200f, 0f, 0f, 20f, 0f, 20f, 200f))
+        assertEquals("a\nPIONOWO\nb", joinLines(listOf(line("a", 50, 80, 150, 100), vertical, line("b", 50, 110, 150, 130))))
+    }
+
+    @Test
     fun `spaces around a line are dropped`() {
         assertEquals("tekst", joinLines(listOf(line(" tekst ", 0, 0, 100, 20))))
     }

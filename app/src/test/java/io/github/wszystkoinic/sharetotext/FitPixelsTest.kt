@@ -21,6 +21,14 @@ class FitPixelsTest {
     }
 
     @Test
+    fun `sampling leaves no more than the limit`() {
+        assertEquals(1, sampleSize(24_000_000, 24_000_000))
+        assertEquals(2, sampleSize(50_000_000, 24_000_000))
+        assertEquals(2, sampleSize(96_000_000, 24_000_000))
+        assertEquals(3, sampleSize(108_000_000, 24_000_000))
+    }
+
+    @Test
     fun `extreme sizes stay within the limit and never reach zero`() {
         val sizes = listOf(1 to Int.MAX_VALUE, Int.MAX_VALUE to 1, Int.MAX_VALUE to Int.MAX_VALUE, 3 to 2_000_000_000)
         for ((w, h) in sizes) {

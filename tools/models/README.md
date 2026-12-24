@@ -25,4 +25,4 @@ The native code also builds as a command line tool:
     cmake -S app/src/main/cpp -B build/pc -G Ninja -DCMAKE_BUILD_TYPE=Release
     ninja -C build/pc ocr_cli geometry_test
     build/pc/geometry_test
-    echo "image.rgba 1080 2400" | build/pc/ocr_cli app/src/main/assets/ocr 4 1500000
+    echo "image.rgba 1080 2400" | build/pc/ocr_cli app/src/main/assets/ocr 4 1600000
