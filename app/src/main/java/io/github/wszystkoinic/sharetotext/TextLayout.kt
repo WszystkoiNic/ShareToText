@@ -99,11 +99,13 @@ fun List<Word>.within(selection: ClosedRange<Caret>): List<Word> {
     }
 }
 
+const val PARAGRAPH_BREAK = "\n\n"
+
 /** Text of consecutive words, one row per line and an empty line between paragraphs. */
 fun List<Word>.joinToText(): String = buildString {
     var last: Word? = null
     for (word in this@joinToText) {
-        last?.let { append(if (word.row == it.row) " " else if (word.paragraph == it.paragraph) "\n" else "\n\n") }
+        last?.let { append(if (word.row == it.row) " " else if (word.paragraph == it.paragraph) "\n" else PARAGRAPH_BREAK) }
         append(word.text)
         last = word
     }

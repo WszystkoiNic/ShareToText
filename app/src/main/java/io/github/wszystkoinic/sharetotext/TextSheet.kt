@@ -20,12 +20,16 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 
@@ -56,7 +60,7 @@ fun TextSheet(
         val maxHeight = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() * MAX_HEIGHT }
         Column(Modifier.heightIn(max = maxHeight).padding(horizontal = 24.dp)) {
             SelectionContainer(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
-                Text(text = text, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.fillMaxWidth())
+                Column { Paragraphs(text, onCopy) }
             }
             FlowRow(
                 modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp),
@@ -67,5 +71,22 @@ fun TextSheet(
                 Button(onClick = { if (onCopy(text)) hideThen(onCopied) }) { Text(stringResource(R.string.copy_all)) }
             }
         }
+    }
+}
+
+/** One Text each: selecting a part of the text does not work with a screen reader, but copying a paragraph does. */
+@Composable
+private fun Paragraphs(text: String, onCopy: (String) -> Boolean) {
+    val copy = stringResource(R.string.copy)
+    val paragraphs = remember(text) { text.split(PARAGRAPH_BREAK) }
+    paragraphs.forEachIndexed { i, paragraph ->
+        Text(
+            // A selection that spans several Texts puts one line break between them, so the other one has to be in here.
+            text = if (i < paragraphs.lastIndex) paragraph + "\n" else paragraph,
+            style = MaterialTheme.typography.bodyLarge,
+            modifier = Modifier.fillMaxWidth().semantics {
+                customActions = listOf(CustomAccessibilityAction(copy) { onCopy(paragraph) })
+            },
+        )
     }
 }

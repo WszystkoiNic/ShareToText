@@ -13,10 +13,12 @@
     <application
         android:allowBackup="false"
         android:dataExtractionRules="@xml/data_extraction_rules"
+        android:enableOnBackInvokedCallback="true"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:supportsRtl="true"
-        android:theme="@style/Theme.ShareToText">
+        android:theme="@style/Theme.ShareToText"
+        tools:targetApi="33">
 
         <!-- Every shared photo gets a task of its own. Otherwise a photo that is still open somewhere could come back
              instead of the new one. -->

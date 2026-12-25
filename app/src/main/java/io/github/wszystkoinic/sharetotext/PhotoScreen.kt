@@ -8,7 +8,6 @@ import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
@@ -16,7 +15,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.material3.Scaffold
@@ -24,20 +22,17 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.liveRegion
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
@@ -69,11 +64,16 @@ fun PhotoScreen(
     LaunchedEffect(done != null) { if (done != null) reveal.animateTo(1f, tween(REVEAL_MS)) }
 
     val scope = rememberCoroutineScope()
+    var closing by remember { mutableStateOf(false) }
     val close: () -> Unit = {
-        scope.launch {
-            // Animations stand still while another app covers this one, but it has to close anyway.
-            withTimeoutOrNull(2L * FADE_MS) { shown.animateTo(0f, tween(FADE_MS)) }
-        }.invokeOnCompletion { onClosed() }
+        // A second tap would stop the animation of the first one.
+        if (!closing) {
+            closing = true
+            scope.launch {
+                // Animations stand still while another app covers this one, but it has to close anyway.
+                withTimeoutOrNull(2L * FADE_MS) { shown.animateTo(0f, tween(FADE_MS)) }
+            }.invokeOnCompletion { onClosed() }
+        }
     }
     PredictiveBackHandler { gesture ->
         try {
@@ -87,7 +87,7 @@ fun PhotoScreen(
     BackHandler(enabled = selection != null) { onSelect(null) }
 
     var sheetOpen by rememberSaveable { mutableStateOf(false) }
-    val blur by animateDpAsState(if (sheetOpen) 16.dp else 0.dp)
+    val blur = animateDpAsState(if (sheetOpen) 16.dp else 0.dp)
 
     Scaffold(
         modifier = Modifier.drawBehind { drawRect(Color.Black, alpha = shown.value) },
@@ -115,15 +115,18 @@ fun PhotoScreen(
                 selection = selection,
                 onSelect = onSelect,
                 onCopy = { text -> if (onCopy(text)) onSelect(null) },
-                modifier = Modifier.fillMaxSize().blur(blur).graphicsLayer {
+                modifier = Modifier.fillMaxSize().graphicsLayer {
                     val progress = shown.value * photoShown.value
                     alpha = progress
                     scaleX = 0.92f + 0.08f * progress
                     scaleY = scaleX
+                    // Read here and not with Modifier.blur, so that only the drawing is repeated for every frame.
+                    val radius = blur.value.toPx()
+                    renderEffect = if (radius > 0) BlurEffect(radius, radius, TileMode.Clamp) else null
+                    clip = true
                 },
             )
         }
-        Announcement(state, Modifier.padding(free))
     }
     if (sheetOpen && done != null) {
         TextSheet(
@@ -137,22 +140,6 @@ fun PhotoScreen(
             onDismissed = { sheetOpen = false },
         )
     }
-}
-
-/** Nothing to see: tells screen readers what is going on, also when no button changes. */
-@Composable
-private fun Announcement(state: OcrState, modifier: Modifier = Modifier) {
-    val description = when (state) {
-        OcrState.Loading -> stringResource(R.string.reading)
-        is OcrState.Done -> stringResource(R.string.text_ready)
-        is OcrState.Message -> stringResource(state.text)
-    }
-    Spacer(
-        modifier.size(1.dp).semantics {
-            liveRegion = LiveRegionMode.Polite
-            contentDescription = description
-        },
-    )
 }
 
 /** From 0 to 1. Saved, so that rotating the phone does not play the animation again. */

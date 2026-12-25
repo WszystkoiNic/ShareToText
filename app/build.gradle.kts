@@ -48,6 +48,11 @@ android {
         compose = true
     }
 
+    androidResources {
+        // The app speaks English only. Without this, screen readers would mix it with the translated texts of the libraries.
+        localeFilters += "en"
+    }
+
     dependenciesInfo {
         // An encrypted blob only Google can read. F-Droid rejects it.
         includeInApk = false

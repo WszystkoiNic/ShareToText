@@ -47,7 +47,11 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.asComposePath
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.SemanticsPropertyReceiver
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
@@ -84,8 +88,20 @@ fun Controls(
             R.drawable.close, R.string.close, onClose, MaterialShapes.Circle, MaterialShapes.Cookie4Sided,
             colors.surfaceContainerHighest, colors.onSurface,
         )
+        val status = when (state) {
+            OcrState.Loading -> stringResource(R.string.reading)
+            is OcrState.Done -> stringResource(R.string.text_ready)
+            is OcrState.Message -> stringResource(state.text)
+        }
+        // Screen readers say it whenever it changes.
+        val tell: SemanticsPropertyReceiver.() -> Unit = {
+            liveRegion = LiveRegionMode.Polite
+            contentDescription = status
+        }
         AnimatedContent(
             targetState = state,
+            // Without buttons inside, this is one thing for a screen reader and not a box with a text of its own.
+            modifier = if (state is OcrState.Done) Modifier.semantics(properties = tell) else Modifier.clearAndSetSemantics(tell),
             contentAlignment = Alignment.Center,
             transitionSpec = {
                 (fadeIn(motion.defaultEffectsSpec()) + scaleIn(motion.defaultSpatialSpec(), initialScale = 0.4f)) togetherWith
@@ -94,13 +110,10 @@ fun Controls(
             },
         ) { current ->
             when (current) {
-                OcrState.Loading -> {
-                    val description = stringResource(R.string.reading)
-                    ContainedLoadingIndicator(
-                        modifier = Modifier.size(LARGE).semantics { contentDescription = description },
-                        containerColor = colors.primaryContainer.copy(alpha = OPACITY),
-                    )
-                }
+                OcrState.Loading -> ContainedLoadingIndicator(
+                    modifier = Modifier.size(LARGE),
+                    containerColor = colors.primaryContainer.copy(alpha = OPACITY),
+                )
                 is OcrState.Message -> Surface(
                     shape = CircleShape,
                     color = colors.surfaceContainerHighest.copy(alpha = OPACITY),
