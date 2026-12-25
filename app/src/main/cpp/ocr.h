@@ -15,8 +15,8 @@ struct Image {
     int width;
     int height;
     size_t stride;
-    // What shows through transparent pixels, from 0 (black) to 1 (white). Picked by recognize().
-    float backdrop = 1;
+    // What shows through transparent pixels, from 0 (black) to 1 (white), see pickBackdrop().
+    float backdrop = 0;
 };
 
 struct Point {
@@ -65,7 +65,7 @@ enum class Status { Ok, Cancelled, Failed };
 float pickBackdrop(const Image& image);
 
 // Lines come back unordered. isCancelled is polled from several threads.
-Status recognize(const Image& source, const Models& models, const Options& options,
+Status recognize(const Image& image, const Models& models, const Options& options,
                  const std::function<bool()>& isCancelled, std::vector<Line>& lines, Timings& timings);
 
 } // namespace ocr

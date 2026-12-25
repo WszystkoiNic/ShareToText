@@ -45,8 +45,9 @@ int main(int argc, char** argv) {
         if (pixels.size() != (size_t)w * h * 4) return 3;
         std::vector<ocr::Line> lines;
         ocr::Timings timings;
-        auto status = ocr::recognize({(const uint8_t*)pixels.data(), w, h, (size_t)w * 4}, models, options,
-                                     [] { return false; }, lines, timings);
+        ocr::Image image{(const uint8_t*)pixels.data(), w, h, (size_t)w * 4};
+        image.backdrop = ocr::pickBackdrop(image);
+        auto status = ocr::recognize(image, models, options, [] { return false; }, lines, timings);
         rusage usage{};
         getrusage(RUSAGE_SELF, &usage);
         printf("{\"path\":%s,\"status\":%d,\"det_ms\":%.0f,\"rec_ms\":%.0f,\"peak_mib\":%ld,\"lines\":[", quoted(path).c_str(),

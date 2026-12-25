@@ -8,7 +8,10 @@
 #include <cmath>
 #include <future>
 #include <memory>
+#include <numeric>
 
+#include "cpu.h"
+#include "datareader.h"
 #include "geometry.h"
 #include "net.h"
 
@@ -39,6 +42,13 @@ constexpr int SHORT_TEXT = 3;
 double now() {
     using namespace std::chrono;
     return duration<double, std::milli>(steady_clock::now().time_since_epoch()).count();
+}
+
+// Futures rather than threads: an exception in one of them reaches the caller instead of ending the process.
+void onThreads(int count, const std::function<void()>& work) {
+    std::vector<std::future<void>> workers;
+    for (int i = 0; i < count; i++) workers.push_back(std::async(std::launch::async, work));
+    for (auto& worker : workers) worker.get();
 }
 
 // Models expect BGR.
@@ -72,36 +82,43 @@ std::vector<Span> spans(int source, int target, int from, int count) {
 }
 
 // Shrinks the image to mapWidth x mapHeight and returns the tile at (x, y) as normalized detector input.
-ncnn::Mat detectorInput(const Image& image, int mapWidth, int mapHeight, int x, int y, int width, int height) {
+ncnn::Mat detectorInput(const Image& image, int mapWidth, int mapHeight, int x, int y, int width, int height, int threads) {
     static constexpr float MEAN[3] = {0.485f * 255, 0.456f * 255, 0.406f * 255};
     static constexpr float STD[3] = {0.229f * 255, 0.224f * 255, 0.225f * 255};
+    constexpr int ROWS_AT_ONCE = 32;
     std::vector<Span> columns = spans(image.width, mapWidth, x, width), rows = spans(image.height, mapHeight, y, height);
     ncnn::Mat input(width, height, 3);
     if (input.empty()) return input;
-    std::vector<float> shrunk(3 * (size_t)width), sum(3 * (size_t)width);
-    int shrunkRow = -1;
-    for (int ty = 0; ty < height; ty++) {
+    int left = columns.front().first, right = columns.back().first + (int)columns.back().weights.size();
+    auto shrinkRow = [&](int ty, std::vector<float>& sum) {
+        // Whole rows are added up before columns, because that is what processors are fastest at.
         std::fill(sum.begin(), sum.end(), 0.f);
         for (size_t i = 0; i < rows[ty].weights.size(); i++) {
-            int sy = rows[ty].first + (int)i;
-            if (sy != shrunkRow) {
-                const uint8_t* line = image.pixels + sy * image.stride;
-                for (int tx = 0; tx < width; tx++) {
-                    float bgr[3] = {0, 0, 0};
-                    const uint8_t* p = line + 4 * (size_t)columns[tx].first;
-                    for (float weight : columns[tx].weights) readBgr(p, image.backdrop, weight, bgr), p += 4;
-                    std::copy(bgr, bgr + 3, &shrunk[3 * (size_t)tx]);
-                }
-                shrunkRow = sy;
-            }
+            const uint8_t* from = image.pixels + (rows[ty].first + i) * image.stride + 4 * (size_t)left;
             float weight = rows[ty].weights[i];
-            for (size_t k = 0; k < sum.size(); k++) sum[k] += weight * shrunk[k];
+            float* to = sum.data();
+            for (size_t k = 0, count = sum.size(); k < count; k++) to[k] += weight * from[k];
         }
-        for (int c = 0; c < 3; c++) {
-            float* out = input.channel(c).row(ty);
-            for (int tx = 0; tx < width; tx++) out[tx] = (sum[3 * (size_t)tx + c] - MEAN[c]) / STD[c];
+        float* out[3] = {input.channel(0).row(ty), input.channel(1).row(ty), input.channel(2).row(ty)};
+        for (int tx = 0; tx < width; tx++) {
+            float rgba[4] = {0, 0, 0, 0};
+            const float* p = &sum[4 * (size_t)(columns[tx].first - left)];
+            for (float weight : columns[tx].weights) {
+                for (int c = 0; c < 4; c++) rgba[c] += weight * p[c];
+                p += 4;
+            }
+            float behind = image.backdrop * (255 - rgba[3]);
+            // Models expect BGR.
+            for (int c = 0; c < 3; c++) out[c][tx] = (rgba[2 - c] + behind - MEAN[c]) / STD[c];
         }
-    }
+    };
+    std::atomic<int> next{0};
+    onThreads(threads, [&] {
+        std::vector<float> sum(4 * (size_t)(right - left));
+        for (int first; (first = next.fetch_add(ROWS_AT_ONCE)) < height;) {
+            for (int ty = first; ty < std::min(height, first + ROWS_AT_ONCE); ty++) shrinkRow(ty, sum);
+        }
+    });
     return input;
 }
 
@@ -118,7 +135,7 @@ int tileLength(int total, int longest) {
     }
 }
 
-Status detect(const Image& image, const ncnn::Net& net, int maxTilePixels, const std::function<bool()>& isCancelled,
+Status detect(const Image& image, const ncnn::Net& net, const Options& options, const std::function<bool()>& isCancelled,
               std::vector<Quad>& boxes) {
     float longSide = std::max(image.width, image.height), shortSide = std::min(image.width, image.height);
     float scale = std::min(1.f, std::max(DETECTOR_LONG_SIDE / longSide, DETECTOR_MIN_SHORT_SIDE / shortSide));
@@ -128,7 +145,7 @@ Status detect(const Image& image, const ncnn::Net& net, int maxTilePixels, const
     // Tiles are joined as probability maps, not as boxes: a line that crosses a seam stays in one piece.
     bool tall = height >= width;
     int length = tall ? height : width, across = tall ? width : height;
-    int tile = tileLength(length, std::max(maxTilePixels / across, 2 * TILE_OVERLAP));
+    int tile = tileLength(length, std::max(options.maxTilePixels / across, 2 * TILE_OVERLAP));
     std::vector<uint8_t> map((size_t)width * height);
     ncnn::PoolAllocator blobs, workspace;
     for (int start = 0, done = 0; done < length;) {
@@ -140,7 +157,7 @@ Status detect(const Image& image, const ncnn::Net& net, int maxTilePixels, const
         extractor.set_workspace_allocator(&workspace);
         ncnn::Mat output;
         {
-            ncnn::Mat input = detectorInput(image, width, height, x, y, w, h);
+            ncnn::Mat input = detectorInput(image, width, height, x, y, w, h, options.threads);
             if (input.empty() || extractor.input("in0", input) != 0) return Status::Failed;
         }
         if (extractor.extract("out0", output) != 0 || output.w != w || output.h != h) return Status::Failed;
@@ -206,6 +223,12 @@ ncnn::Mat recognizerInput(const Image& image, const Quad& quad, int width, int p
         }
     }
     return input;
+}
+
+// How long a line is compared to its height, which decides how long reading it takes.
+float elongation(const Quad& quad) {
+    float a = distance(quad.p[0], quad.p[1]), b = distance(quad.p[0], quad.p[3]);
+    return std::max(a, b) / std::max(1.f, std::min(a, b));
 }
 
 struct Reading {
@@ -313,7 +336,9 @@ std::unique_ptr<ncnn::Net> loadNet(const std::string& param, const uint8_t* weig
     // These trade memory for speed.
     net->opt.use_winograd_convolution = !saveMemory;
     net->opt.use_sgemm_convolution = !saveMemory;
-    if (net->load_param_mem(param.c_str()) != 0 || net->load_model(weights) == 0) return nullptr;
+    // The shorter load_model(weights) does not tell when memory ran out halfway.
+    ncnn::DataReaderFromMemory reader(weights);
+    if (net->load_param_mem(param.c_str()) != 0 || net->load_model(reader) != 0) return nullptr;
     return net;
 }
 
@@ -341,19 +366,19 @@ float pickBackdrop(const Image& image) {
     return 2 * light > alpha ? 0 : 1;
 }
 
-Status recognize(const Image& source, const Models& models, const Options& options,
+Status recognize(const Image& image, const Models& models, const Options& options,
                  const std::function<bool()>& isCancelled, std::vector<Line>& lines, Timings& timings) {
-    if (std::min(source.width, source.height) < MIN_IMAGE_SIDE) return Status::Ok;
+    if (std::min(image.width, image.height) < MIN_IMAGE_SIDE) return Status::Ok;
     double start = now();
-    Image image = source;
-    image.backdrop = pickBackdrop(source);
+    // ncnn looks up what the processor can do on first use, which must not happen on two threads at once.
+    ncnn::get_cpu_count();
     // The recognizer is loaded while the detector runs.
     auto recognizer = std::async(std::launch::async, [&] { return loadNet(models.recParam, models.recWeights, 1, options.saveMemory); });
     std::vector<Quad> boxes;
     {
         auto detector = loadNet(models.detParam, models.detWeights, options.threads, options.saveMemory);
         if (!detector) return Status::Failed;
-        Status status = detect(image, *detector, options.maxTilePixels, isCancelled, boxes);
+        Status status = detect(image, *detector, options, isCancelled, boxes);
         if (status != Status::Ok) return status;
     }
     double detected = now();
@@ -362,21 +387,24 @@ Status recognize(const Image& source, const Models& models, const Options& optio
     if (!net) return Status::Failed;
 
     std::vector<std::string> classes = parseCharset(models.charset);
+    // Longest lines first: one that is left for last would keep a single thread busy while the others have nothing to do.
+    std::vector<size_t> order(boxes.size());
+    std::iota(order.begin(), order.end(), 0);
+    std::sort(order.begin(), order.end(), [&](size_t a, size_t b) { return elongation(boxes[a]) > elongation(boxes[b]); });
     std::vector<Line> found(boxes.size());
     std::atomic<size_t> next{0};
     std::atomic<bool> failed{false};
-    auto work = [&] {
-        LineReader reader(image, *net, classes);
-        for (size_t i; !failed && !isCancelled() && (i = next++) < boxes.size();) {
-            if (!reader.read(boxes[i], found[i])) failed = true;
+    onThreads(options.threads, [&] {
+        try {
+            LineReader reader(image, *net, classes);
+            for (size_t i; !failed && !isCancelled() && (i = next++) < order.size();) {
+                if (!reader.read(boxes[order[i]], found[order[i]])) failed = true;
+            }
+        } catch (...) {
+            failed = true; // stops the other threads
+            throw;
         }
-    };
-    {
-        // Futures rather than threads: an exception in a worker reaches the caller instead of ending the process.
-        std::vector<std::future<void>> workers;
-        for (int i = 0; i < options.threads; i++) workers.push_back(std::async(std::launch::async, work));
-        for (auto& worker : workers) worker.get();
-    }
+    });
     if (isCancelled()) return Status::Cancelled;
     if (failed) return Status::Failed;
 

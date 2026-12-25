@@ -14,10 +14,10 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.withContext
 import java.nio.ByteBuffer
 
 sealed interface OcrState {
@@ -48,13 +48,20 @@ class OcrViewModel(context: Context, uri: Uri?) : ViewModel() {
     private val cancelFlag = ByteBuffer.allocateDirect(1)
 
     init {
-        viewModelScope.launch {
-            val opened = withContext(Dispatchers.IO) { open(uri) }
+        // Everything off the main thread, which is busy with the first frames of the screen at that time.
+        viewModelScope.launch(Dispatchers.IO) {
+            val opened = open(uri)
             photo = opened
-            state = if (opened == null) {
-                OcrState.Message(R.string.error_image)
-            } else {
-                withContext(Dispatchers.Default) { oneAtATime.withLock { read(opened.bitmap) } }
+            if (opened == null) {
+                state = OcrState.Message(R.string.error_image)
+                return@launch
+            }
+            oneAtATime.withLock {
+                // Nothing above notices that the photo has been closed in the meantime.
+                ensureActive()
+                state = read(opened)
+                // Last, because it takes a moment and the text is already there.
+                NativeOcr.freeMemory()
             }
         }
     }
@@ -75,9 +82,11 @@ class OcrViewModel(context: Context, uri: Uri?) : ViewModel() {
             null
         }
 
-    private fun read(bitmap: Bitmap): OcrState =
+    private fun read(photo: Photo): OcrState =
         try {
-            val lines = NativeOcr.recognize(bitmap, appContext.assets, threadCount(coreCapacities()), isMemoryShort(), cancelFlag)
+            val lines = NativeOcr.recognize(
+                photo.bitmap, appContext.assets, photo.onWhite, threadCount(coreCapacities()), isMemoryShort(), cancelFlag,
+            )
             when {
                 lines == null -> OcrState.Loading
                 lines.isEmpty() -> OcrState.Message(R.string.no_text)

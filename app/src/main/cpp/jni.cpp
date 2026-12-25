@@ -107,7 +107,8 @@ Java_io_github_wszystkoinic_sharetotext_NativeOcr_needsWhite(JNIEnv* env, jobjec
 // Returns null when cancelled.
 extern "C" JNIEXPORT jobjectArray JNICALL
 Java_io_github_wszystkoinic_sharetotext_NativeOcr_recognize(JNIEnv* env, jobject, jobject bitmap, jobject assetManager,
-                                                            jint threads, jboolean saveMemory, jobject cancelFlag) {
+                                                            jboolean onWhite, jint threads, jboolean saveMemory,
+                                                            jobject cancelFlag) {
     try {
         AndroidBitmapInfo info;
         auto* cancelled = static_cast<const uint8_t*>(env->GetDirectBufferAddress(cancelFlag));
@@ -131,12 +132,10 @@ Java_io_github_wszystkoinic_sharetotext_NativeOcr_recognize(JNIEnv* env, jobject
             PixelLock lock(env, bitmap);
             if (!lock.pixels) throw std::bad_alloc();
             ocr::Image image{static_cast<const uint8_t*>(lock.pixels), static_cast<int>(info.width),
-                             static_cast<int>(info.height), info.stride};
+                             static_cast<int>(info.height), info.stride, onWhite ? 1.f : 0.f};
             status = ocr::recognize(
                 image, models, options, [&] { return __atomic_load_n(cancelled, __ATOMIC_RELAXED) != 0; }, lines, timings);
         }
-        // Otherwise the allocator keeps hundreds of megabytes for as long as the photo stays open.
-        mallopt(M_PURGE, 0);
         if (status == ocr::Status::Cancelled) return nullptr;
         if (status == ocr::Status::Failed) {
             throwJava(env, "java/lang/IllegalStateException", "text recognition failed");
@@ -153,4 +152,8 @@ Java_io_github_wszystkoinic_sharetotext_NativeOcr_recognize(JNIEnv* env, jobject
         throwJava(env, "java/lang/IllegalStateException", "text recognition failed");
     }
     return nullptr;
+}
+
+extern "C" JNIEXPORT void JNICALL Java_io_github_wszystkoinic_sharetotext_NativeOcr_freeMemory(JNIEnv*, jobject) {
+    mallopt(M_PURGE, 0);
 }

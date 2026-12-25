@@ -28,16 +28,21 @@ internal object NativeOcr {
     external fun needsWhite(bitmap: Bitmap): Boolean
 
     /**
-     * Blocks until the image is read. [bitmap] must be a software ARGB_8888 bitmap. Setting the first byte
-     * of the direct buffer [cancelFlag] from another thread stops the work early, the result is null then.
+     * Blocks until the image is read. [bitmap] must be a software ARGB_8888 bitmap. [onWhite] tells what is behind its
+     * transparent parts: white, or black like the screen. Setting the first byte of the direct buffer [cancelFlag] from
+     * another thread stops the work early, the result is null then.
      */
     external fun recognize(
         bitmap: Bitmap,
         assets: AssetManager,
+        onWhite: Boolean,
         threads: Int,
         saveMemory: Boolean,
         cancelFlag: ByteBuffer,
     ): Array<OcrLine>?
+
+    /** Gives back what [recognize] used. Otherwise hundreds of megabytes stay taken for as long as the photo is open. */
+    external fun freeMemory()
 }
 
 /** Used where the speed of the cores is unknown: most phones have about this many fast ones. */

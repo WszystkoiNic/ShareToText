@@ -8,7 +8,6 @@ import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import android.os.Parcelable
 import android.os.TransactionTooLargeException
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -17,6 +16,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.annotation.StringRes
+import androidx.core.content.IntentCompat
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 
@@ -28,16 +28,18 @@ class ShareActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Not on first use, so that the photo is already being opened while the screen is set up.
+        val model = viewModel
         // The screen is black in the light theme too.
         val bars = SystemBarStyle.dark(Color.TRANSPARENT)
         enableEdgeToEdge(statusBarStyle = bars, navigationBarStyle = bars)
         setContent {
             AppTheme {
                 PhotoScreen(
-                    photo = viewModel.photo,
-                    state = viewModel.state,
-                    selection = viewModel.selection,
-                    onSelect = { viewModel.selection = it },
+                    photo = model.photo,
+                    state = model.state,
+                    selection = model.selection,
+                    onSelect = { model.selection = it },
                     onCopy = ::copy,
                     onShare = { share(it) },
                     onClosed = ::finish,
@@ -48,9 +50,7 @@ class ShareActivity : ComponentActivity() {
 
     private fun sharedImage(): Uri? =
         try {
-            // The replacement for this deprecated method can crash on Android 13.
-            @Suppress("DEPRECATION")
-            intent.getParcelableExtra<Parcelable>(Intent.EXTRA_STREAM) as? Uri
+            IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)
         } catch (_: RuntimeException) {
             // Any app can send an intent whose extras cannot be unpacked here.
             null
