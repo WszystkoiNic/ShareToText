@@ -1,10 +1,43 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package io.github.wszystkoinic.sharetotext
 
+import kotlin.math.abs
 import kotlin.math.hypot
 
-/** [corners] are laid out like in [OcrLine]. Words of one [line] can be highlighted together, a [row] can hold several lines. */
-class Word(val text: String, val corners: FloatArray, val line: Int, val row: Int, val paragraph: Int)
+/**
+ * A part of the recognized line with the corners [quad]. [edges] tells where along that line each character begins and
+ * where the last one ends. Words of one [line] can be highlighted together, a [row] can hold several lines.
+ */
+class Word(
+    val text: String,
+    private val quad: FloatArray,
+    private val edges: FloatArray,
+    val line: Int,
+    val row: Int,
+    val paragraph: Int,
+) {
+    /** Laid out like in [OcrLine]. */
+    val corners = slice(quad, edges.first(), edges.last())
+
+    /** The characters from index [from] up to, but without, index [to]. */
+    fun part(from: Int, to: Int) = Word(text.substring(from, to), quad, edges.copyOfRange(from, to + 1), line, row, paragraph)
+
+    /** How many characters come before the place between characters that is closest to a point. */
+    fun charsBefore(x: Float, y: Float): Int {
+        val startX = (quad[0] + quad[6]) / 2
+        val startY = (quad[1] + quad[7]) / 2
+        val dx = (quad[2] + quad[4]) / 2 - startX
+        val dy = (quad[3] + quad[5]) / 2 - startY
+        val length = dx * dx + dy * dy
+        val at = if (length > 0) ((x - startX) * dx + (y - startY) * dy) / length else 0f
+        return edges.indices.minBy { abs(edges[it] - at) }
+    }
+}
+
+/** A place between two characters or at the end of a word: after [chars] characters of the word with the index [word]. */
+data class Caret(val word: Int, val chars: Int) : Comparable<Caret> {
+    override fun compareTo(other: Caret) = compareValuesBy(this, other, Caret::word, Caret::chars)
+}
 
 /** Splits recognized lines into words in reading order. */
 fun layOutWords(lines: List<OcrLine>): List<Word> {
@@ -28,7 +61,14 @@ private fun splitIntoWords(line: OcrLine, lineIndex: Int, row: Int, paragraph: I
     return words.mapIndexed { i, word ->
         val from = if (i == 0) 0f else positions[word.range.first] - halfChar
         val to = if (i == words.lastIndex) 1f else positions[word.range.last] + halfChar
-        Word(word.value, slice(line.corners, from, to), lineIndex, row, paragraph)
+        val edges = FloatArray(word.value.length + 1) {
+            when (it) {
+                0 -> from
+                word.value.length -> to
+                else -> (positions[word.range.first + it - 1] + positions[word.range.first + it]) / 2
+            }
+        }
+        Word(word.value, line.corners, edges, lineIndex, row, paragraph)
     }
 }
 
@@ -39,6 +79,24 @@ fun slice(corners: FloatArray, from: Float, to: Float): FloatArray {
     return floatArrayOf(
         top(0, from), top(1, from), top(0, to), top(1, to), bottom(0, to), bottom(1, to), bottom(0, from), bottom(1, from),
     )
+}
+
+/** Selects whole words, given by the indices of the first and the last one in any order. */
+fun List<Word>.wholeWords(a: Int, b: Int): ClosedRange<Caret> {
+    val last = maxOf(a, b)
+    return Caret(minOf(a, b), 0)..Caret(last, this[last].text.length)
+}
+
+/** The selected words, the first and the last one cut to their selected characters. Empty if no character is selected. */
+fun List<Word>.within(selection: ClosedRange<Caret>): List<Word> {
+    val (firstWord, skipped) = selection.start
+    val (lastWord, taken) = selection.endInclusive
+    return (firstWord..lastWord).mapNotNull {
+        val word = this[it]
+        val from = if (it == firstWord) skipped else 0
+        val to = if (it == lastWord) taken else word.text.length
+        if (from >= to) null else if (from == 0 && to == word.text.length) word else word.part(from, to)
+    }
 }
 
 /** Text of consecutive words, one row per line and an empty line between paragraphs. */
@@ -60,6 +118,12 @@ fun List<Word>.outlines(): List<FloatArray> = groupBy { it.line }.values.map { w
 /** Index of the word closest to a point, or null if none is within [maxDistance]. */
 fun List<Word>.nearest(x: Float, y: Float, maxDistance: Float = Float.MAX_VALUE): Int? =
     indices.minByOrNull { distance(this[it].corners, x, y) }?.takeIf { distance(this[it].corners, x, y) <= maxDistance }
+
+/** The place between characters that is closest to a point. There has to be at least one word. */
+fun List<Word>.caretAt(x: Float, y: Float): Caret {
+    val word = indices.minBy { distance(this[it].corners, x, y) }
+    return Caret(word, this[word].charsBefore(x, y))
+}
 
 /** Distance from a point to a convex quad, zero inside. */
 private fun distance(corners: FloatArray, x: Float, y: Float): Float {

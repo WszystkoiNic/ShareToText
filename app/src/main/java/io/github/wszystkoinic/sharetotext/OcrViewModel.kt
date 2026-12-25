@@ -42,8 +42,7 @@ class OcrViewModel(context: Context, uri: Uri?) : ViewModel() {
     var state: OcrState by mutableStateOf(OcrState.Loading)
         private set
 
-    /** Indices of the selected words. */
-    var selection: IntRange? by mutableStateOf(null)
+    var selection: ClosedRange<Caret>? by mutableStateOf(null)
 
     private val appContext = context.applicationContext
     private val cancelFlag = ByteBuffer.allocateDirect(1)

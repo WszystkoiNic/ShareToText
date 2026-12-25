@@ -308,4 +308,59 @@ class TextLayoutTest {
         assertEquals(2, words.nearest(300f, 900f))
         assertNull(emptyList<Word>().nearest(0f, 0f))
     }
+
+    /** Two lines with characters 100 pixels wide: "ab cde" and "fg". */
+    private val twoLines = layOutWords(listOf(line("ab cde", 0, 0, 600, 100), line("fg", 0, 200, 200, 300)))
+
+    private fun textWithin(start: Caret, end: Caret) = twoLines.within(start..end).joinToText()
+
+    @Test
+    fun `a selection can start and end inside of words`() {
+        assertEquals("b cd", textWithin(Caret(0, 1), Caret(1, 2)))
+        assertEquals("d", textWithin(Caret(1, 1), Caret(1, 2)))
+        assertEquals("e\nf", textWithin(Caret(1, 2), Caret(2, 1)))
+    }
+
+    @Test
+    fun `a selected part of a word lies where its characters are`() {
+        val part = twoLines.within(Caret(1, 1)..Caret(1, 2)).single()
+        assertArrayEquals(floatArrayOf(400f, 0f, 500f, 0f, 500f, 100f, 400f, 100f), part.corners, 0.1f)
+    }
+
+    @Test
+    fun `a selection that only touches a word leaves it out`() {
+        assertEquals("cde", textWithin(Caret(0, 2), Caret(2, 0)))
+        assertEquals("", textWithin(Caret(0, 2), Caret(1, 0)))
+        assertEquals("", textWithin(Caret(1, 1), Caret(1, 1)))
+    }
+
+    @Test
+    fun `whole words are selected in both directions`() {
+        assertEquals(Caret(0, 0)..Caret(1, 3), twoLines.wholeWords(1, 0))
+        assertEquals("cde\nfg", twoLines.within(twoLines.wholeWords(1, 2)).joinToText())
+    }
+
+    @Test
+    fun `the closest place between characters is found`() {
+        assertEquals(Caret(1, 1), twoLines.caretAt(410f, 50f))
+        assertEquals(Caret(1, 2), twoLines.caretAt(460f, 50f))
+        assertEquals(Caret(0, 2), twoLines.caretAt(240f, 50f))
+        assertEquals(Caret(1, 0), twoLines.caretAt(260f, 50f))
+        assertEquals(Caret(2, 2), twoLines.caretAt(300f, 900f))
+        assertEquals(Caret(0, 0), twoLines.caretAt(-50f, -50f))
+    }
+
+    @Test
+    fun `characters of a vertical line are found along it`() {
+        val words = layOutWords(listOf(OcrLine("abcd", floatArrayOf(0f, 400f, 0f, 0f, 100f, 0f, 100f, 400f), evenly("abcd"))))
+        assertEquals(Caret(0, 1), words.caretAt(50f, 310f))
+        assertArrayEquals(floatArrayOf(0f, 300f, 0f, 0f, 100f, 0f, 100f, 300f), words.within(Caret(0, 1)..Caret(0, 4)).single().corners, 0.1f)
+    }
+
+    @Test
+    fun `a line without any size can be selected`() {
+        val words = layOutWords(listOf(line("ab", 5, 5, 5, 5)))
+        assertEquals(Caret(0, 0), words.caretAt(0f, 0f))
+        assertEquals("ab", words.within(words.wholeWords(0, 0)).joinToText())
+    }
 }

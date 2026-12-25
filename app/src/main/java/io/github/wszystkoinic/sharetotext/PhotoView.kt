@@ -18,6 +18,7 @@ import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.magnifier
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
@@ -73,10 +74,13 @@ private val SHINE = Color.White.copy(alpha = 0.55f)
 private const val SHINE_WIDTH = 0.35f
 
 /** Space around a line of text, as a part of its height. */
-private const val MARGIN = 0.12f
+const val TEXT_MARGIN = 0.12f
 
 /** How far from a word a long press still selects it. */
 private val REACH = 16.dp
+
+/** How much the letters under a dragged handle are enlarged. */
+private const val MAGNIFIER_ZOOM = 2f
 
 /** How far apart the two taps of a double tap may be. */
 private val DOUBLE_TAP_REACH = 48.dp
@@ -88,11 +92,12 @@ fun PhotoView(
     free: PaddingValues,
     words: List<Word>,
     reveal: () -> Float,
-    selection: IntRange?,
-    onSelect: (IntRange?) -> Unit,
+    selection: ClosedRange<Caret>?,
+    onSelect: (ClosedRange<Caret>?) -> Unit,
     onCopy: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) = BoxWithConstraints(modifier) {
+    val screen = Size(constraints.maxWidth.toFloat(), constraints.maxHeight.toFloat())
     val area = Size(photo.image.width.toFloat(), photo.image.height.toFloat())
     val viewport = with(LocalDensity.current) {
         val direction = LocalLayoutDirection.current
@@ -109,27 +114,47 @@ fun PhotoView(
     val decay = rememberSplineBasedDecay<Offset>()
     val position = remember(viewport) { PhotoPosition(viewport, scope, decay) }
     val haptic = LocalHapticFeedback.current
+    val currentSelection by rememberUpdatedState(selection)
     val currentOnSelect by rememberUpdatedState(onSelect)
     var selecting by remember { mutableStateOf(false) }
+    var magnified by remember { mutableStateOf(Offset.Unspecified) }
     val textShapes = remember(words) { words.outlines().map(::roundedPath) }
-    val selected = remember(words, selection) { selection?.let { words.subList(it.first, it.last + 1) }.orEmpty() }
+    val selected = remember(words, selection) { selection?.let(words::within).orEmpty() }
     val selectedShapes = remember(selected) { selected.outlines().map(::roundedPath) }
     // Halfway between the dark and the light shade of the theme color, which stands out on dark and on light photos.
-    val selectionColor = with(MaterialTheme.colorScheme) { lerp(primary, inversePrimary, 0.5f) }.copy(alpha = 0.4f)
+    val handleColor = with(MaterialTheme.colorScheme) { lerp(primary, inversePrimary, 0.5f) }
+    val selectionColor = handleColor.copy(alpha = 0.4f)
     val description = stringResource(R.string.photo)
 
     Canvas(
-        Modifier.fillMaxSize().semantics { contentDescription = description }.pointerInput(position, words) {
+        Modifier.fillMaxSize().semantics { contentDescription = description }
+            .magnifier(sourceCenter = { magnified }, zoom = MAGNIFIER_ZOOM).pointerInput(position, words, screen) {
             var lastTap: PointerInputChange? = null
             awaitEachGesture {
                 val down = awaitFirstDown()
                 position.stop()
+                val before = currentSelection
+                val handle = before?.let { handleAt(down.position, words.within(it), position.placement, screen) }
+                if (handle != null) {
+                    selecting = true
+                    try {
+                        dragHandle(down.id, down.position, handle, before, position, words) { changed, isStart ->
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            currentOnSelect(changed)
+                            magnified = handle(isStart, words.within(changed), position.placement, screen).middle
+                        }
+                    } finally {
+                        selecting = false
+                        magnified = Offset.Unspecified
+                    }
+                    return@awaitEachGesture
+                }
                 val moved = awaitMoveOrUp(down.position)
                 val word = if (moved == null) position.wordAt(down.position, words, REACH.toPx()) else null
                 if (word != null) {
                     selecting = true
                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                    currentOnSelect(word..word)
+                    currentOnSelect(words.wholeWords(word, word))
                     try {
                         extendSelection(down.id, down.position, word, position, words) {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -172,13 +197,17 @@ fun PhotoView(
             }
         }
     }
-    if (selected.isNotEmpty() && !selecting) {
-        Button(
-            onClick = { onCopy(selected.joinToText()) },
-            elevation = ButtonDefaults.buttonElevation(defaultElevation = 6.dp),
-            modifier = Modifier.nextTo(selected, viewport) { position.placement },
-        ) {
-            Text(stringResource(R.string.copy))
+    if (selected.isNotEmpty()) {
+        SelectionHandle(handleColor) { handles(selected, position.placement, screen).first() }
+        SelectionHandle(handleColor) { handles(selected, position.placement, screen).last() }
+        if (!selecting) {
+            Button(
+                onClick = { onCopy(selected.joinToText()) },
+                elevation = ButtonDefaults.buttonElevation(defaultElevation = 6.dp),
+                modifier = Modifier.nextTo(selected, viewport, screen) { position.placement },
+            ) {
+                Text(stringResource(R.string.copy))
+            }
         }
     }
 }
@@ -224,6 +253,8 @@ private class PhotoPosition(
 
     fun wordAt(point: Offset, words: List<Word>, reach: Float = Float.MAX_VALUE): Int? =
         words.nearest(placement.toImageX(point.x), placement.toImageY(point.y), reach / placement.scale)
+
+    fun caretAt(point: Offset, words: List<Word>): Caret = words.caretAt(placement.toImageX(point.x), placement.toImageY(point.y))
 }
 
 /** Null after a long press. Otherwise the event that ended the wait: a finger that moved, went up, or a second one. */
@@ -250,19 +281,50 @@ private suspend fun AwaitPointerEventScope.extendSelection(
     firstWord: Int,
     position: PhotoPosition,
     words: List<Word>,
-    onChange: (IntRange) -> Unit,
+    onChange: (ClosedRange<Caret>) -> Unit,
 ) {
     var lastWord = firstWord
+    follow(finger, start) { point ->
+        val word = position.wordAt(point, words) ?: return@follow
+        if (word != lastWord) onChange(words.wholeWords(firstWord, word))
+        lastWord = word
+    }
+}
+
+/** Moves one end of the [selection] while the other one stays. Tells also whether the moved end is the start now. */
+private suspend fun AwaitPointerEventScope.dragHandle(
+    finger: PointerId,
+    start: Offset,
+    handle: Handle,
+    selection: ClosedRange<Caret>,
+    position: PhotoPosition,
+    words: List<Word>,
+    onChange: (ClosedRange<Caret>, isStart: Boolean) -> Unit,
+) {
+    val fixed = if (handle.isStart) selection.endInclusive else selection.start
+    var last = selection
+    var grip: Offset? = null
+    follow(finger, start) { point ->
+        // The finger holds the drop below the text, not the text itself.
+        val fromFinger = grip ?: (handle.middle - point).also { grip = it }
+        val caret = position.caretAt(point + fromFinger, words)
+        val changed = minOf(fixed, caret)..maxOf(fixed, caret)
+        if (changed != last && words.within(changed).isNotEmpty()) {
+            onChange(changed, caret < fixed)
+            last = changed
+        }
+    }
+}
+
+/** Reports where a finger goes until it is lifted. One that only trembles must not change anything. */
+private suspend fun AwaitPointerEventScope.follow(finger: PointerId, start: Offset, onMove: (Offset) -> Unit) {
     var moved = false
     while (true) {
         val change = awaitPointerEvent().changes.find { it.id == finger } ?: return
         change.consume()
         if (!change.pressed) return
-        // A finger that only trembles must not add the next word.
         moved = moved || (change.position - start).getDistance() > viewConfiguration.touchSlop
-        val word = if (moved) position.wordAt(change.position, words) ?: return else lastWord
-        if (word != lastWord) onChange(minOf(firstWord, word)..maxOf(firstWord, word))
-        lastWord = word
+        if (moved) onMove(change.position)
     }
 }
 
@@ -296,8 +358,8 @@ private fun DrawScope.onImage(placement: Placement, draw: DrawScope.() -> Unit) 
 private fun roundedPath(corners: FloatArray) = Path().apply {
     val quad = List(4) { Offset(corners[2 * it], corners[2 * it + 1]) }
     val height = (quad[3] - quad[0]).getDistance()
-    val along = (quad[1] - quad[0]).withLength(MARGIN * height)
-    val down = (quad[3] - quad[0]).withLength(MARGIN * height)
+    val along = (quad[1] - quad[0]).withLength(TEXT_MARGIN * height)
+    val down = (quad[3] - quad[0]).withLength(TEXT_MARGIN * height)
     val points = listOf(quad[0] - along - down, quad[1] + along - down, quad[2] + along + down, quad[3] - along + down)
     val radius = 0.2f * minOf((points[1] - points[0]).getDistance(), (points[3] - points[0]).getDistance())
     points.forEachIndexed { i, corner ->
@@ -309,16 +371,20 @@ private fun roundedPath(corners: FloatArray) = Path().apply {
     close()
 }
 
-private fun Offset.withLength(length: Float): Offset = getDistance().let { if (it > 0) this * (length / it) else this }
+/** The same direction with another length. Stays zero if it has none. */
+fun Offset.withLength(length: Float): Offset = getDistance().let { if (it > 0) this * (length / it) else this }
 
-/** Places a button above the selected words, or below them when there is no space above. */
-private fun Modifier.nextTo(words: List<Word>, viewport: PhotoViewport, placement: () -> Placement) =
+/** Places a button above the selected words and their handles, or below them when there is no space above. */
+private fun Modifier.nextTo(words: List<Word>, viewport: PhotoViewport, screen: Size, placement: () -> Placement) =
     layout { measurable, constraints ->
         val button = measurable.measure(constraints.copy(minWidth = 0, minHeight = 0))
         layout(constraints.maxWidth, constraints.maxHeight) {
             val (scale, x, y) = placement()
+            val radius = HANDLE_RADIUS.toPx()
+            val drops = handles(words, placement(), screen).map { it.center }
             val xs = words.flatMap { word -> List(4) { word.corners[2 * it] * scale + x } }
-            val ys = words.flatMap { word -> List(4) { word.corners[2 * it + 1] * scale + y } }
+            val ys = words.flatMap { word -> List(4) { word.corners[2 * it + 1] * scale + y } } +
+                drops.flatMap { listOf(it.y - radius, it.y + radius) }
             val gap = 12.dp.toPx()
             val above = ys.min() - gap - button.height
             val top = if (above >= viewport.top) above else ys.max() + gap

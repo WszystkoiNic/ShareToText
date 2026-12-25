@@ -54,8 +54,8 @@ private const val BACK_PEEK = 0.4f
 fun PhotoScreen(
     photo: Photo?,
     state: OcrState,
-    selection: IntRange?,
-    onSelect: (IntRange?) -> Unit,
+    selection: ClosedRange<Caret>?,
+    onSelect: (ClosedRange<Caret>?) -> Unit,
     onCopy: (String) -> Boolean,
     onShare: (String) -> Unit,
     onClosed: () -> Unit,
