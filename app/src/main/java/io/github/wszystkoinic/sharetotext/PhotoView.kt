@@ -32,6 +32,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
@@ -114,6 +115,8 @@ fun PhotoView(
     val decay = rememberSplineBasedDecay<Offset>()
     val position = remember(viewport) { PhotoPosition(viewport, scope, decay) }
     val haptic = LocalHapticFeedback.current
+    // Not keys of pointerInput: a finger that is moving the photo must not lose it when the text appears.
+    val currentWords by rememberUpdatedState(words)
     val currentSelection by rememberUpdatedState(selection)
     val currentOnSelect by rememberUpdatedState(onSelect)
     var selecting by remember { mutableStateOf(false) }
@@ -128,20 +131,20 @@ fun PhotoView(
 
     Canvas(
         Modifier.fillMaxSize().semantics { contentDescription = description }
-            .magnifier(sourceCenter = { magnified }, zoom = MAGNIFIER_ZOOM).pointerInput(position, words, screen) {
+            .magnifier(sourceCenter = { magnified }, zoom = MAGNIFIER_ZOOM).pointerInput(position, screen) {
             var lastTap: PointerInputChange? = null
             awaitEachGesture {
                 val down = awaitFirstDown()
                 position.stop()
                 val before = currentSelection
-                val handle = before?.let { handleAt(down.position, words.within(it), position.placement, screen) }
+                val handle = before?.let { handleAt(down.position, currentWords.within(it), position.placement, screen) }
                 if (handle != null) {
                     selecting = true
                     try {
-                        dragHandle(down.id, down.position, handle, before, position, words) { changed, isStart ->
+                        dragHandle(down.id, down.position, handle, before, position, currentWords) { changed, isStart ->
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             currentOnSelect(changed)
-                            magnified = handle(isStart, words.within(changed), position.placement, screen).middle
+                            magnified = handle(isStart, currentWords.within(changed), position.placement, screen).middle
                         }
                     } finally {
                         selecting = false
@@ -150,13 +153,13 @@ fun PhotoView(
                     return@awaitEachGesture
                 }
                 val moved = awaitMoveOrUp(down.position)
-                val word = if (moved == null) position.wordAt(down.position, words, REACH.toPx()) else null
+                val word = if (moved == null) position.wordAt(down.position, currentWords, REACH.toPx()) else null
                 if (word != null) {
                     selecting = true
                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                    currentOnSelect(words.wholeWords(word, word))
+                    currentOnSelect(currentWords.wholeWords(word, word))
                     try {
-                        extendSelection(down.id, down.position, word, position, words) {
+                        extendSelection(down.id, down.position, word, position, currentWords) {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             currentOnSelect(it)
                         }
@@ -166,8 +169,10 @@ fun PhotoView(
                 } else if (moved != null && moved.changes.none { it.pressed }) {
                     if (!moved.isCancelled()) {
                         currentOnSelect(null)
-                        if (lastTap?.let { isDoubleTap(it, down) } == true) position.toggleZoom(down.position)
-                        lastTap = down
+                        val isDouble = lastTap?.let { isDoubleTap(it, down) } == true
+                        if (isDouble) position.toggleZoom(down.position)
+                        // The third of three quick taps does not zoom back.
+                        lastTap = if (isDouble) null else moved.changes.first()
                     }
                 } else {
                     moveAndZoom(moved, position)
@@ -187,7 +192,11 @@ fun PhotoView(
                 val diagonal = Offset(area.width, area.height)
                 val start = diagonal * (reveal() * (1 + SHINE_WIDTH) - SHINE_WIDTH)
                 val end = start + diagonal * SHINE_WIDTH
-                drawRect(Brush.linearGradient(listOf(DIM, Color.Transparent), start, end), size = area)
+                if (reveal() < 1) {
+                    drawRect(Brush.linearGradient(listOf(DIM, Color.Transparent), start, end), size = area)
+                } else {
+                    drawRect(DIM, size = area)
+                }
                 textShapes.forEach { drawPath(it, Color.Black, blendMode = BlendMode.Clear) }
                 selectedShapes.forEach { drawPath(it, selectionColor) }
                 if (reveal() < 1) {
@@ -198,8 +207,8 @@ fun PhotoView(
         }
     }
     if (selected.isNotEmpty()) {
-        SelectionHandle(handleColor) { handles(selected, position.placement, screen).first() }
-        SelectionHandle(handleColor) { handles(selected, position.placement, screen).last() }
+        SelectionHandle(handleColor) { handle(isStart = true, selected, position.placement, screen) }
+        SelectionHandle(handleColor) { handle(isStart = false, selected, position.placement, screen) }
         if (!selecting) {
             Button(
                 onClick = { onCopy(selected.joinToText()) },
@@ -228,7 +237,7 @@ private class PhotoPosition(
     }
 
     fun fling(velocity: Velocity) {
-        motion = scope.launch {
+        motion = scope.launch(FullLength) {
             var last = Offset.Zero
             AnimationState(Offset.VectorConverter, Offset.Zero, Offset(velocity.x, velocity.y)).animateDecay(decay) {
                 transform(Offset.Zero, value - last, 1f)
@@ -257,6 +266,11 @@ private class PhotoPosition(
     fun caretAt(point: Offset, words: List<Word>): Caret = words.caretAt(placement.toImageX(point.x), placement.toImageY(point.y))
 }
 
+/** With animations turned off in the settings a photo that was thrown would jump to its end. Lists scroll on there too. */
+private object FullLength : MotionDurationScale {
+    override val scaleFactor = 1f
+}
+
 /** Null after a long press. Otherwise the event that ended the wait: a finger that moved, went up, or a second one. */
 private suspend fun AwaitPointerEventScope.awaitMoveOrUp(start: Offset): PointerEvent? =
     withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
@@ -268,9 +282,10 @@ private suspend fun AwaitPointerEventScope.awaitMoveOrUp(start: Offset): Pointer
         event
     }
 
-private fun AwaitPointerEventScope.isDoubleTap(first: PointerInputChange, second: PointerInputChange): Boolean =
-    second.uptimeMillis - first.uptimeMillis < viewConfiguration.doubleTapTimeoutMillis &&
-        (second.position - first.position).getDistance() < DOUBLE_TAP_REACH.toPx()
+/** Whether a touch comes right after the finger went [up] nearby. */
+private fun AwaitPointerEventScope.isDoubleTap(up: PointerInputChange, down: PointerInputChange): Boolean =
+    down.uptimeMillis - up.uptimeMillis < viewConfiguration.doubleTapTimeoutMillis &&
+        (down.position - up.position).getDistance() < DOUBLE_TAP_REACH.toPx()
 
 /** Whether the system took the touch over, for example for a back swipe. Compose reports that as fingers going up. */
 private fun PointerEvent.isCancelled() = changes.any { it.isConsumed }
@@ -375,23 +390,26 @@ private fun roundedPath(corners: FloatArray) = Path().apply {
 fun Offset.withLength(length: Float): Offset = getDistance().let { if (it > 0) this * (length / it) else this }
 
 /** Places a button above the selected words and their handles, or below them when there is no space above. */
-private fun Modifier.nextTo(words: List<Word>, viewport: PhotoViewport, screen: Size, placement: () -> Placement) =
-    layout { measurable, constraints ->
+private fun Modifier.nextTo(words: List<Word>, viewport: PhotoViewport, screen: Size, placement: () -> Placement): Modifier {
+    // The box around the words in the image. Calculated once, because the button follows a moving photo.
+    val (xs, ys) = List(2) { axis -> words.flatMap { word -> List(4) { word.corners[2 * it + axis] } } }
+    val (left, right) = xs.min() to xs.max()
+    val (top, bottom) = ys.min() to ys.max()
+    return layout { measurable, constraints ->
         val button = measurable.measure(constraints.copy(minWidth = 0, minHeight = 0))
         layout(constraints.maxWidth, constraints.maxHeight) {
             val (scale, x, y) = placement()
             val radius = HANDLE_RADIUS.toPx()
-            val drops = handles(words, placement(), screen).map { it.center }
-            val xs = words.flatMap { word -> List(4) { word.corners[2 * it] * scale + x } }
-            val ys = words.flatMap { word -> List(4) { word.corners[2 * it + 1] * scale + y } } +
-                drops.flatMap { listOf(it.y - radius, it.y + radius) }
+            val drops = handles(words, placement(), screen).map { it.center.y }
             val gap = 12.dp.toPx()
-            val above = ys.min() - gap - button.height
-            val top = if (above >= viewport.top) above else ys.max() + gap
-            val left = (xs.min() + xs.max() - button.width) / 2
+            val above = minOf(top * scale + y, drops.min() - radius) - gap - button.height
+            val below = maxOf(bottom * scale + y, drops.max() + radius) + gap
+            val buttonX = (left + right) / 2 * scale + x - button.width / 2f
+            val buttonY = if (above >= viewport.top) above else below
             button.place(
-                left.coerceIn(viewport.left, maxOf(viewport.left, viewport.right - button.width)).roundToInt(),
-                top.coerceIn(viewport.top, maxOf(viewport.top, viewport.bottom - button.height)).roundToInt(),
+                buttonX.coerceIn(viewport.left, maxOf(viewport.left, viewport.right - button.width)).roundToInt(),
+                buttonY.coerceIn(viewport.top, maxOf(viewport.top, viewport.bottom - button.height)).roundToInt(),
             )
         }
     }
+}
