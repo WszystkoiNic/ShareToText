@@ -32,6 +32,8 @@ cd "$work"
 "$pnnx" rec.onnx 'inputshape=[1,3,48,320]f32' 'inputshape2=[1,3,48,800]f32' fp16=1 > rec.log
 for model in det rec; do
     cp "$model.ncnn.param" "$out/$model.param"
-    cp "$model.ncnn.bin" "$out/$model.bin"
 done
+cp det.ncnn.bin "$out/det.bin"
+# Not the detector: it would miss some lines.
+uv run --no-project --with numpy==2.5.5 python "$here/compact.py" rec.ncnn.param rec.ncnn.bin "$out/rec.bin"
 (cd "$out" && sha256sum -- *)

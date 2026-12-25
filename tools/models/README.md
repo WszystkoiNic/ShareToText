@@ -15,6 +15,9 @@ Changes made to the originals:
 - The recognizer's output layer keeps 777 Latin letters, digits and symbols out of 18708 characters.
 - Both models are converted from ONNX to [ncnn](https://github.com/Tencent/ncnn) format with
   [pnnx](https://github.com/pnnx/pnnx) 20261020, weights rounded to 16 bit floats.
+- `compact.py` then stores every weight of the recognizer in one byte, as a position in a table of 256 values that each
+  layer has of its own. That halves the file without more reading errors. ncnn turns the weights back into floats when it
+  loads the model, so the speed stays the same.
 
 ncnn itself (BSD 3-Clause) is built from source, see the `third_party/ncnn` submodule.
 
