@@ -135,10 +135,11 @@ fun PhotoView(
             var lastTap: PointerInputChange? = null
             awaitEachGesture {
                 val down = awaitFirstDown()
-                position.stop()
+                position.stopFling()
                 val before = currentSelection
                 val handle = before?.let { handleAt(down.position, currentWords.within(it), position.placement, screen) }
                 if (handle != null) {
+                    position.stop()
                     selecting = true
                     try {
                         dragHandle(down.id, down.position, handle, before, position, currentWords) { changed, isStart ->
@@ -153,6 +154,8 @@ fun PhotoView(
                     return@awaitEachGesture
                 }
                 val moved = awaitMoveOrUp(down.position)
+                val isTap = moved != null && moved.changes.none { it.pressed }
+                if (!isTap) position.stop()
                 val word = if (moved == null) position.wordAt(down.position, currentWords, REACH.toPx()) else null
                 if (word != null) {
                     selecting = true
@@ -166,7 +169,7 @@ fun PhotoView(
                     } finally {
                         selecting = false
                     }
-                } else if (moved != null && moved.changes.none { it.pressed }) {
+                } else if (moved != null && isTap) {
                     if (!moved.isCancelled()) {
                         currentOnSelect(null)
                         val isDouble = lastTap?.let { isDoubleTap(it, down) } == true
@@ -230,14 +233,15 @@ private class PhotoPosition(
 ) {
     var placement by mutableStateOf(viewport.fit)
         private set
-    private var motion: Job? = null
+    private var fling: Job? = null
+    private var zoom: Job? = null
 
     fun transform(focus: Offset, pan: Offset, zoom: Float) {
         placement = viewport.transform(placement, focus.x, focus.y, pan.x, pan.y, zoom)
     }
 
     fun fling(velocity: Velocity) {
-        motion = scope.launch(FullLength) {
+        fling = scope.launch(FullLength) {
             var last = Offset.Zero
             AnimationState(Offset.VectorConverter, Offset.Zero, Offset(velocity.x, velocity.y)).animateDecay(decay) {
                 transform(Offset.Zero, value - last, 1f)
@@ -247,17 +251,24 @@ private class PhotoPosition(
     }
 
     fun toggleZoom(point: Offset) {
+        stop()
         val start = placement
-        val zoom = viewport.doubleTapZoom(start.scale)
-        motion = scope.launch {
+        val factor = viewport.doubleTapZoom(start.scale)
+        zoom = scope.launch {
             animate(0f, 1f, animationSpec = spring(stiffness = Spring.StiffnessMediumLow)) { progress, _ ->
-                placement = viewport.transform(start, point.x, point.y, 0f, 0f, zoom.pow(progress))
+                placement = viewport.transform(start, point.x, point.y, 0f, 0f, factor.pow(progress))
             }
         }
     }
 
+    /** For any touch: a photo that was thrown stops under the finger, but one more tap must not leave a zoom half done. */
+    fun stopFling() {
+        fling?.cancel()
+    }
+
     fun stop() {
-        motion?.cancel()
+        fling?.cancel()
+        zoom?.cancel()
     }
 
     fun wordAt(point: Offset, words: List<Word>, reach: Float = Float.MAX_VALUE): Int? =
