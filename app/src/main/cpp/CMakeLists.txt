@@ -36,11 +36,11 @@ foreach(o PLATFORM_API VULKAN INT8 WEIGHT_QUANT BF16 C_API PIXEL PIXEL_ROTATE PI
         BUILD_TOOLS BUILD_EXAMPLES BUILD_BENCHMARK BUILD_TESTS INSTALL_SDK)
     set(NCNN_${o} OFF CACHE BOOL "" FORCE)
 endforeach()
-set(NCNN_SIMPLEOMP ON CACHE BOOL "" FORCE)
+# The OpenMP runtime of the NDK, not the small one inside ncnn: that one wakes the threads one after another for every layer,
+# which makes finding the text up to a fifth slower on a phone.
+set(NCNN_SIMPLEOMP OFF CACHE BOOL "" FORCE)
 
 if(ANDROID)
-    # ncnn links -lpthread with SIMPLEOMP, but bionic has pthread inside libc and ships no such library.
-    add_library(pthread INTERFACE)
     # The library has to come out the same on every computer, so that F-Droid can check that a release was built from this
     # source. The NDK turns debug info on, and with OpenMP that leaves the full path of every source file in the result.
     add_compile_options(-g0)

@@ -9,6 +9,9 @@
 #include <future>
 #include <memory>
 #include <numeric>
+#include <thread>
+
+#include <unistd.h>
 
 #include "cpu.h"
 #include "datareader.h"
@@ -49,6 +52,23 @@ void onThreads(int count, const std::function<void()>& work) {
     std::vector<std::future<void>> workers;
     for (int i = 0; i < count; i++) workers.push_back(std::async(std::launch::async, work));
     for (auto& worker : workers) worker.get();
+}
+
+// OpenMP shuts down when the last thread that has used it ends, and the version in the NDK (LLVM 19) aborts the process when
+// it is started again after that, so the second image would crash the app. One thread that sleeps forever prevents it.
+void keepOpenMpRunning() {
+    static const bool running = [] {
+        auto started = std::make_shared<std::promise<void>>();
+        auto isStarted = started->get_future();
+        std::thread([started] {
+            ncnn::set_omp_num_threads(1); // any call will do, it makes the thread known to OpenMP
+            started->set_value();
+            for (;;) pause();
+        }).detach();
+        isStarted.wait();
+        return true;
+    }();
+    (void)running;
 }
 
 // Models expect BGR.
@@ -333,6 +353,9 @@ bool isText(const Line& line) {
 std::unique_ptr<ncnn::Net> loadNet(const std::string& param, const uint8_t* weights, int threads, bool saveMemory) {
     auto net = std::make_unique<ncnn::Net>();
     net->opt.num_threads = threads;
+    // Milliseconds that threads spin for the next layer before they go to sleep. That has to outlast the moment between two
+    // layers, but the usual 20 only heat up the phone, and a warm phone reads slower.
+    net->opt.openmp_blocktime = 1;
     // These trade memory for speed.
     net->opt.use_winograd_convolution = !saveMemory;
     net->opt.use_sgemm_convolution = !saveMemory;
@@ -372,6 +395,7 @@ Status recognize(const Image& image, const Models& models, const Options& option
     double start = now();
     // ncnn looks up what the processor can do on first use, which must not happen on two threads at once.
     ncnn::get_cpu_count();
+    keepOpenMpRunning();
     // The recognizer is loaded while the detector runs.
     auto recognizer = std::async(std::launch::async, [&] { return loadNet(models.recParam, models.recWeights, 1, options.saveMemory); });
     std::vector<Quad> boxes;
