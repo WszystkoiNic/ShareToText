@@ -4,10 +4,11 @@
 
 # ShareToText
 
-**Share. To text. The name is the manual.**
+**Share. Get the Text. Made to feel native.**
 
-Text recognition that feels built into your Android phone.<br>
-No app to open, no internet, not a single permission.
+Every phone should have an OCR. Regardless of the price. <br>
+No app to open, no internet, not a single permission. 
+
 
 [![License: GPL-3.0-or-later](https://img.shields.io/badge/license-GPL--3.0--or--later-8A57FE?style=for-the-badge)](LICENSE)
 ![Android 12+](https://img.shields.io/badge/Android-12+-2F9C82?style=for-the-badge&logo=android&logoColor=white)
@@ -105,7 +106,7 @@ a script that recreates them byte for byte.
 
 ## About
 
-Made by [WszystkoiNic](https://github.com/WszystkoiNic). The code was written with the help of AI, and tested on a real
+Made by [WiN](https://github.com/WszystkoiNic). The app was tested on - code was written with the help of Claude Code, and tested on a real
 phone.
 
 If it saves you some typing, you can [sponsor me on GitHub](https://github.com/sponsors/WszystkoiNic). Thank you!
