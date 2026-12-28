@@ -6,9 +6,8 @@
 
 **Share. Get the Text. Made to feel native.**
 
-Every phone should have an OCR. Regardless of the price. <br>
-No app to open, no internet, not a single permission. 
-
+Every phone should have OCR, whatever its price. <br>
+No app to open, no internet, not a single permission.
 
 [![License: GPL-3.0-or-later](https://img.shields.io/badge/license-GPL--3.0--or--later-8A57FE?style=for-the-badge)](LICENSE)
 ![Android 12+](https://img.shields.io/badge/Android-12+-2F9C82?style=for-the-badge&logo=android&logoColor=white)
@@ -36,14 +35,15 @@ and nothing to set up. It waits in the Share menu, shows up when you share an im
 
 1. Open a photo or a screenshot in any app and tap **Share**.
 2. Pick **ShareToText**. The photo fills the screen and its text lights up.
-3. Hold a word and drag to select more, then tap **Copy**. Or copy everything with the big button.
+3. Hold a word, pull the handles to select exactly what you need, down to a single letter, then tap **Copy**. Or copy
+   everything with the big button.
 
 ## Why you may like it
 
 - **Text stays where it is.** Select it directly on the photo, also when the photo is tilted.
 - **Private by design.** Everything happens on the phone. Images and text are never saved, logged or sent.
 - **Quick.** A screenshot takes about 1 second, a 12 megapixel photo about 2 (measured on a Nothing Phone (3)).
-- **Small.** About 13 MB, with the recognition models included.
+- **Small.** About 10 MB, with the recognition models included.
 - **At home on your phone.** Material 3 Expressive, in the colors of your wallpaper.
 - **Really free.** Open source from top to bottom. No Google Play Services, no ads, no tracking.
 
@@ -56,7 +56,7 @@ the [manifest](app/src/main/AndroidManifest.xml) or on a finished APK:
 aapt2 dump permissions app-release.apk
 ```
 
-The list is empty.
+It prints the name of the app and not a single permission.
 
 ## What it can and can't read
 
@@ -68,7 +68,7 @@ On my own test images it gets about 1 character in 100 wrong on screenshots, and
 
 ## Get it
 
-The first release is still in the works. Until then you can build the app yourself.
+Download the APK from [Releases](https://github.com/WszystkoiNic/ShareToText/releases), or build the app yourself.
 
 You need a phone with Android 12 or newer and a 64-bit ARM processor, which is nearly every phone from recent years.
 
@@ -104,11 +104,32 @@ For an emulator add `-Pabi=x86_64`.
 The models are trimmed to the Latin alphabet to keep the app small. [How they were made](tools/models/README.md), with
 a script that recreates them byte for byte.
 
-## About
+## Why I made this
 
-Made by [WiN](https://github.com/WszystkoiNic). The app was tested on - code was written with the help of Claude Code, and tested on a real
-phone.
+There is text in a photo, and you cannot copy it. On an iPhone you can. On Android it depends on which phone you have, and
+that annoyed me. A year ago I made a first version with Google's ML Kit: it took 50 MB and showed the text in a popup,
+without the layout of the photo. I never released it. ShareToText is the proper one.
 
-If it saves you some typing, you can [sponsor me on GitHub](https://github.com/sponsors/WszystkoiNic). Thank you!
+It should be there for everybody, on nearly every phone: free, light, safe, and feeling like a part of the system.
+
+## About me
+
+Hi, I'm WiN. I have been poking around in phones and computers pretty much since I was born, opening every menu and trying
+every option. I never had the good hardware. My main laptop came with a 2nd generation Core i3; it is about 15 years old,
+and I still have it, with a better processor, a new network card and a PTM thermal pad. When your devices are always the
+slow ones, you learn to get everything out of them. So I optimize things until they fly, because not only the newest
+hardware should run well.
+
+I have been on Linux since 2019, first Mint, now CachyOS. I set up my first Raspberry Pi about 8 years ago, and today I
+host my own cloud and DNS at home. My first public project was [OptiGreat](https://github.com/WszystkoiNic/OptiGreat)
+(2021), a Windows optimizer that I wrote by hand in Batch. If I use something, I have to know how it works.
+
+**Why free and open source?** Because too much ends up closed and behind a paywall, and we only get further when we share
+what we know. I had this problem, so I made a solution. Charging others for it would not feel right. If it is worth
+something to you and you [donate](https://github.com/sponsors/WszystkoiNic), I am really grateful, and it keeps me going.
+
+**How it is made:** Claude Code writes the code. The ideas, the design, the decisions and the testing are mine.
+
+## License
 
 ShareToText is free software under the [GNU General Public License](LICENSE), version 3 or any later version.
