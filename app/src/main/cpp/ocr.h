@@ -64,8 +64,10 @@ enum class Status { Ok, Cancelled, Failed };
 // pixels to make it stand out: 0 for black, 1 for white. Also 0 when no pixel is transparent.
 float pickBackdrop(const Image& image);
 
-// Lines come back unordered. isCancelled is polled from several threads.
-Status recognize(const Image& image, const Models& models, const Options& options,
-                 const std::function<bool()>& isCancelled, std::vector<Line>& lines, Timings& timings);
+// Lines come back unordered. isCancelled is polled from several threads. onFound gets the places that look like lines of
+// text as soon as they are known, long before they are read. It is called once, on the calling thread. Short lines are
+// missing there, and a few places turn out to hold no text.
+Status recognize(const Image& image, const Models& models, const Options& options, const std::function<bool()>& isCancelled,
+                 const std::function<void(const std::vector<Quad>&)>& onFound, std::vector<Line>& lines, Timings& timings);
 
 } // namespace ocr

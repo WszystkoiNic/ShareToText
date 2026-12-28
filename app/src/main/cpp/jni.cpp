@@ -8,6 +8,7 @@
 #include <exception>
 #include <memory>
 #include <new>
+#include <stdexcept>
 #include <string>
 
 #include "ocr.h"
@@ -85,6 +86,25 @@ jobjectArray toJava(JNIEnv* env, const std::vector<ocr::Line>& lines) {
     return result;
 }
 
+// Passes the places on to FoundListener.onFound() as one array, 8 numbers for each.
+void tellFound(JNIEnv* env, jobject listener, const std::vector<ocr::Quad>& places) {
+    std::vector<float> corners;
+    for (const ocr::Quad& quad : places) {
+        for (ocr::Point p : quad.p) corners.insert(corners.end(), {p.x, p.y});
+    }
+    jclass type = env->GetObjectClass(listener);
+    jmethodID onFound = env->GetMethodID(type, "onFound", "([F)V");
+    jfloatArray array = onFound ? env->NewFloatArray(static_cast<jsize>(corners.size())) : nullptr;
+    if (array) {
+        env->SetFloatArrayRegion(array, 0, static_cast<jsize>(corners.size()), corners.data());
+        env->CallVoidMethod(listener, onFound, array);
+    }
+    // JNI must not be used any further then. The Java exception stays and reaches the caller.
+    if (env->ExceptionCheck()) throw std::runtime_error("onFound");
+    env->DeleteLocalRef(array);
+    env->DeleteLocalRef(type);
+}
+
 void throwJava(JNIEnv* env, const char* type, const char* message) {
     if (env->ExceptionCheck()) return;
     if (jclass c = env->FindClass(type)) env->ThrowNew(c, message);
@@ -108,7 +128,7 @@ Java_io_github_wszystkoinic_sharetotext_NativeOcr_needsWhite(JNIEnv* env, jobjec
 extern "C" JNIEXPORT jobjectArray JNICALL
 Java_io_github_wszystkoinic_sharetotext_NativeOcr_recognize(JNIEnv* env, jobject, jobject bitmap, jobject assetManager,
                                                             jboolean onWhite, jint threads, jboolean saveMemory,
-                                                            jobject cancelFlag) {
+                                                            jobject cancelFlag, jobject listener) {
     try {
         AndroidBitmapInfo info;
         auto* cancelled = static_cast<const uint8_t*>(env->GetDirectBufferAddress(cancelFlag));
@@ -134,7 +154,8 @@ Java_io_github_wszystkoinic_sharetotext_NativeOcr_recognize(JNIEnv* env, jobject
             ocr::Image image{static_cast<const uint8_t*>(lock.pixels), static_cast<int>(info.width),
                              static_cast<int>(info.height), info.stride, onWhite ? 1.f : 0.f};
             status = ocr::recognize(
-                image, models, options, [&] { return __atomic_load_n(cancelled, __ATOMIC_RELAXED) != 0; }, lines, timings);
+                image, models, options, [&] { return __atomic_load_n(cancelled, __ATOMIC_RELAXED) != 0; },
+                [&](const std::vector<ocr::Quad>& places) { tellFound(env, listener, places); }, lines, timings);
         }
         if (status == ocr::Status::Cancelled) return nullptr;
         if (status == ocr::Status::Failed) {

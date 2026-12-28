@@ -77,6 +77,9 @@ private const val SHINE_WIDTH = 0.35f
 /** Space around a line of text, as a part of its height. */
 const val TEXT_MARGIN = 0.12f
 
+/** How often a finger that holds text checks whether it has been read. */
+private const val WORDS_CHECK_MS = 50L
+
 /** How far from a word a long press still selects it. */
 private val REACH = 16.dp
 
@@ -86,13 +89,19 @@ private const val MAGNIFIER_ZOOM = 2f
 /** How far apart the two taps of a double tap may be. */
 private val DOUBLE_TAP_REACH = 48.dp
 
-/** The photo with its text lit up, fitted into the space that [free] leaves. [reveal] goes from 0 to 1 while the light sweeps over it. */
+/**
+ * The photo with its [lines] of text lit up, fitted into the space that [free] leaves. The [words] in them can be selected,
+ * they come later if [isReading]. [reveal] goes from 0 to 1 while the light sweeps over the photo, [lit] is 0 with no lights.
+ */
 @Composable
 fun PhotoView(
     photo: Photo,
     free: PaddingValues,
+    lines: List<FloatArray>,
     words: List<Word>,
+    isReading: Boolean,
     reveal: () -> Float,
+    lit: () -> Float,
     selection: ClosedRange<Caret>?,
     onSelect: (ClosedRange<Caret>?) -> Unit,
     onCopy: (String) -> Unit,
@@ -117,11 +126,12 @@ fun PhotoView(
     val haptic = LocalHapticFeedback.current
     // Not keys of pointerInput: a finger that is moving the photo must not lose it when the text appears.
     val currentWords by rememberUpdatedState(words)
+    val stillReading by rememberUpdatedState(isReading)
     val currentSelection by rememberUpdatedState(selection)
     val currentOnSelect by rememberUpdatedState(onSelect)
     var selecting by remember { mutableStateOf(false) }
     var magnified by remember { mutableStateOf(Offset.Unspecified) }
-    val textShapes = remember(words) { words.outlines().map(::roundedPath) }
+    val textShapes = remember(lines) { lines.map(::roundedPath) }
     val selected = remember(words, selection) { selection?.let(words::within).orEmpty() }
     val selectedShapes = remember(selected) { selected.outlines().map(::roundedPath) }
     // Halfway between the dark and the light shade of the theme color, which stands out on dark and on light photos.
@@ -153,7 +163,9 @@ fun PhotoView(
                     }
                     return@awaitEachGesture
                 }
-                val moved = awaitMoveOrUp(down.position)
+                var moved = awaitMoveOrUp(down.position, viewConfiguration.longPressTimeoutMillis)
+                // The text looks ready before it is. Whoever holds it already gets the word as soon as it has been read.
+                while (moved == null && stillReading) moved = awaitMoveOrUp(down.position, WORDS_CHECK_MS)
                 val isTap = moved != null && moved.changes.none { it.pressed }
                 if (!isTap) position.stop()
                 val word = if (moved == null) position.wordAt(down.position, currentWords, REACH.toPx()) else null
@@ -188,9 +200,13 @@ fun PhotoView(
             drawImage(photo.image)
         }
     }
-    if (words.isNotEmpty()) {
+    if (lines.isNotEmpty()) {
         // A layer of its own, so that the text can be cut out of the darkness without cutting the photo.
-        Canvas(Modifier.fillMaxSize().graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }) {
+        val layer = Modifier.graphicsLayer {
+            compositingStrategy = CompositingStrategy.Offscreen
+            alpha = lit()
+        }
+        Canvas(Modifier.fillMaxSize().then(layer)) {
             onImage(position.placement) {
                 val diagonal = Offset(area.width, area.height)
                 val start = diagonal * (reveal() * (1 + SHINE_WIDTH) - SHINE_WIDTH)
@@ -282,9 +298,9 @@ private object FullLength : MotionDurationScale {
     override val scaleFactor = 1f
 }
 
-/** Null after a long press. Otherwise the event that ended the wait: a finger that moved, went up, or a second one. */
-private suspend fun AwaitPointerEventScope.awaitMoveOrUp(start: Offset): PointerEvent? =
-    withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
+/** Null if one finger stayed where it was. Otherwise the event that ended the wait: it moved, went up, or a second one came. */
+private suspend fun AwaitPointerEventScope.awaitMoveOrUp(start: Offset, millis: Long): PointerEvent? =
+    withTimeoutOrNull(millis) {
         var event: PointerEvent
         do {
             event = awaitPointerEvent()

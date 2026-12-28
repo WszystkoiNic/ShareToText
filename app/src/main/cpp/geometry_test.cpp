@@ -108,6 +108,13 @@ int main() {
         map.boxes();
         check(std::chrono::steady_clock::now() - start < std::chrono::seconds(15), "thousands of long stripes are quick");
     }
+    {
+        std::vector<ocr::Quad> lines = ocr::likelyLines({
+            {{{0, 0}, {90, 0}, {90, 20}, {0, 20}}}, {{{0, 0}, {20, 0}, {20, 90}, {0, 90}}}, {{{0, 0}, {25, 0}, {25, 20}, {0, 20}}}});
+        check(lines.size() == 2, "short boxes may be icons");
+        check(lines[0].p[1].x == 90 && lines[0].p[3].y == 20, "a line stays as it is");
+        check(lines[1].p[0].x == 20 && lines[1].p[1].y == 90 && lines[1].p[3].x == 0, "a vertical line runs along its longer side");
+    }
     printf("%d failed\n", failures);
     return failures;
 }

@@ -42,6 +42,10 @@ class OcrViewModel(context: Context, uri: Uri?) : ViewModel() {
     var state: OcrState by mutableStateOf(OcrState.Loading)
         private set
 
+    /** The corners of what look like lines of text. Known well before the text, so that the wait for it feels shorter. */
+    var found: List<FloatArray> by mutableStateOf(emptyList())
+        private set
+
     var selection: ClosedRange<Caret>? by mutableStateOf(null)
 
     private val appContext = context.applicationContext
@@ -86,7 +90,7 @@ class OcrViewModel(context: Context, uri: Uri?) : ViewModel() {
         try {
             val lines = NativeOcr.recognize(
                 photo.bitmap, appContext.assets, photo.onWhite, threadCount(coreCapacities()), isMemoryShort(), cancelFlag,
-            )
+            ) { corners -> found = List(corners.size / 8) { corners.copyOfRange(8 * it, 8 * it + 8) } }
             when {
                 lines == null -> OcrState.Loading
                 lines.isEmpty() -> OcrState.Message(R.string.no_text)

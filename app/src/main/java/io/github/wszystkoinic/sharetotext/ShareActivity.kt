@@ -38,6 +38,7 @@ class ShareActivity : ComponentActivity() {
                 PhotoScreen(
                     photo = model.photo,
                     state = model.state,
+                    found = model.found,
                     selection = model.selection,
                     onSelect = { model.selection = it },
                     onCopy = ::copy,

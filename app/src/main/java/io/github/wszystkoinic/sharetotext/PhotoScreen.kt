@@ -7,6 +7,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
@@ -44,11 +45,15 @@ private const val REVEAL_MS = 900
 /** How see-through the screen gets during a back gesture, before the finger lets go. */
 private const val BACK_PEEK = 0.4f
 
-/** The shared photo on a black screen, with buttons for its text once that is ready. [onCopy] returns whether it worked. */
+/**
+ * The shared photo on a black screen, with buttons for its text once that is ready. Until then [found] tells where it is.
+ * [onCopy] returns whether it worked.
+ */
 @Composable
 fun PhotoScreen(
     photo: Photo?,
     state: OcrState,
+    found: List<FloatArray>,
     selection: ClosedRange<Caret>?,
     onSelect: (ClosedRange<Caret>?) -> Unit,
     onCopy: (String) -> Boolean,
@@ -59,9 +64,13 @@ fun PhotoScreen(
     val shown = rememberProgress()
     val photoShown = rememberProgress()
     val reveal = rememberProgress()
+    // The same shapes before and after reading, so nobody sees when one takes over from the other.
+    val lines = remember(done, found) { done?.words?.outlines() ?: found }
+    // What looked like text may turn out to be none.
+    val lit = animateFloatAsState(if (state is OcrState.Message) 0f else 1f)
     LaunchedEffect(Unit) { shown.animateTo(1f, tween(FADE_MS)) }
     LaunchedEffect(photo != null) { if (photo != null) photoShown.animateTo(1f, tween(2 * FADE_MS, easing = LinearOutSlowInEasing)) }
-    LaunchedEffect(done != null) { if (done != null) reveal.animateTo(1f, tween(REVEAL_MS)) }
+    LaunchedEffect(lines.isNotEmpty()) { if (lines.isNotEmpty()) reveal.animateTo(1f, tween(REVEAL_MS)) }
 
     val scope = rememberCoroutineScope()
     var closing by remember { mutableStateOf(false) }
@@ -110,8 +119,11 @@ fun PhotoScreen(
             PhotoView(
                 photo = it,
                 free = free,
+                lines = lines,
                 words = done?.words.orEmpty(),
+                isReading = state is OcrState.Loading,
                 reveal = { reveal.value },
+                lit = { lit.value },
                 selection = selection,
                 onSelect = onSelect,
                 onCopy = { text -> if (onCopy(text)) onSelect(null) },

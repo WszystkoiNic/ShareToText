@@ -366,8 +366,8 @@ float pickBackdrop(const Image& image) {
     return 2 * light > alpha ? 0 : 1;
 }
 
-Status recognize(const Image& image, const Models& models, const Options& options,
-                 const std::function<bool()>& isCancelled, std::vector<Line>& lines, Timings& timings) {
+Status recognize(const Image& image, const Models& models, const Options& options, const std::function<bool()>& isCancelled,
+                 const std::function<void(const std::vector<Quad>&)>& onFound, std::vector<Line>& lines, Timings& timings) {
     if (std::min(image.width, image.height) < MIN_IMAGE_SIDE) return Status::Ok;
     double start = now();
     // ncnn looks up what the processor can do on first use, which must not happen on two threads at once.
@@ -383,6 +383,7 @@ Status recognize(const Image& image, const Models& models, const Options& option
     }
     double detected = now();
     timings.detectMs = detected - start;
+    onFound(likelyLines(boxes));
     auto net = recognizer.get();
     if (!net) return Status::Failed;
 
