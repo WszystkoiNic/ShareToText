@@ -40,7 +40,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.cancellation.CancellationException
 
 private const val FADE_MS = 200
-private const val REVEAL_MS = 750
+private const val REVEAL_MS = 850
 
 /** How see-through the screen gets during a back gesture, before the finger lets go. */
 private const val BACK_PEEK = 0.4f
