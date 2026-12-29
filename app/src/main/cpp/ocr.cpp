@@ -30,8 +30,6 @@ namespace {
 constexpr float DETECTOR_LONG_SIDE = 2240;
 // Long screenshots are not squeezed below this width.
 constexpr float DETECTOR_MIN_SHORT_SIDE = 995;
-// The part of that resolution that is enough for a first look. Text in screenshots and on signs is big enough for it.
-constexpr float GLANCE = 640 / DETECTOR_LONG_SIDE;
 constexpr int DETECTOR_STRIDE = 32;
 // Thinner images hold no readable text, but padded to the detector's stride they could take a huge amount of memory.
 constexpr int MIN_IMAGE_SIDE = 16;
@@ -179,10 +177,9 @@ struct Tiling {
     std::vector<Tile> tiles;
 };
 
-// The resolution is a part of the usual one, from 0 to 1.
-Tiling cutIntoTiles(int imageWidth, int imageHeight, float resolution, int maxTilePixels) {
+Tiling cutIntoTiles(int imageWidth, int imageHeight, int maxTilePixels) {
     float longSide = std::max(imageWidth, imageHeight), shortSide = std::min(imageWidth, imageHeight);
-    float scale = std::min(1.f, resolution * std::max(DETECTOR_LONG_SIDE / longSide, DETECTOR_MIN_SHORT_SIDE / shortSide));
+    float scale = std::min(1.f, std::max(DETECTOR_LONG_SIDE / longSide, DETECTOR_MIN_SHORT_SIDE / shortSide));
     Tiling tiling;
     tiling.width = roundToStride(imageWidth * scale);
     tiling.height = roundToStride(imageHeight * scale);
@@ -198,9 +195,9 @@ Tiling cutIntoTiles(int imageWidth, int imageHeight, float resolution, int maxTi
     return tiling;
 }
 
-Status detect(const Image& image, float resolution, const ncnn::Net& net, const Options& options,
-              const std::function<bool()>& isCancelled, std::vector<Quad>& boxes) {
-    const Tiling tiling = cutIntoTiles(image.width, image.height, resolution, options.maxTilePixels);
+Status detect(const Image& image, const ncnn::Net& net, const Options& options, const std::function<bool()>& isCancelled,
+              std::vector<Quad>& boxes) {
+    const Tiling tiling = cutIntoTiles(image.width, image.height, options.maxTilePixels);
     const int width = tiling.width, height = tiling.height;
     const bool tall = tiling.tall;
     // Tiles are joined as probability maps, not as boxes: a line that crosses a seam stays in one piece.
@@ -457,10 +454,10 @@ std::vector<std::string> parseCharset(const std::string& charset) {
 }
 
 // Returns null when the network cannot be loaded.
-std::shared_ptr<Network> load(const Engine::Source& source, int threads, bool saveMemory) {
+std::unique_ptr<Network> load(const Engine::Source& source, int threads, bool saveMemory) {
     // Otherwise the threads keep spinning for 200 ms after every layer, while the photo is still being opened.
     ncnn::set_kmp_blocktime(0);
-    auto network = std::make_shared<Network>();
+    auto network = std::make_unique<Network>();
     network->model = source();
     ncnn::Net* net = &network->net;
     net->opt.num_threads = threads;
@@ -511,7 +508,7 @@ Engine::Engine(Source detectorSource, Source recognizerSource, std::string chars
     : options(given), charset(std::move(charset)) {
     // Tiles next to each other keep the threads busier than the layers of one tile do: many layers cannot be split among more
     // than two or three. The threads are shared out now, because a network is loaded for a certain number of them.
-    int tiles = (int)cutIntoTiles(width, height, 1, options.maxTilePixels).tiles.size();
+    int tiles = (int)cutIntoTiles(width, height, options.maxTilePixels).tiles.size();
     options.tilesAtOnce = std::clamp(std::min(tiles, options.tilesAtOnce), 1, std::max(1, options.findThreads / 2));
     options.findThreads /= options.tilesAtOnce;
     // ncnn looks up what the processor can do on first use, which must not happen on two threads at once.
@@ -522,30 +519,11 @@ Engine::Engine(Source detectorSource, Source recognizerSource, std::string chars
             return load(source, threads, saveMemory);
         });
     };
-    detector = start(detectorSource, options.findThreads).share();
+    detector = start(detectorSource, options.findThreads);
     recognizer = start(recognizerSource, 1);
 }
 
 Engine::~Engine() = default;
-
-Engine::Loading Engine::detectorLoading() {
-    std::lock_guard<std::mutex> lock(detectorLock);
-    return detector;
-}
-
-std::vector<Quad> Engine::glance(const Image& image, const std::function<bool()>& isCancelled) {
-    if (std::min(image.width, image.height) < MIN_IMAGE_SIDE) return {};
-    Loading loading = detectorLoading();
-    if (!loading.valid()) return {};
-    std::shared_ptr<Network> network = loading.get();
-    if (!network) return {};
-    Options gentle = options;
-    gentle.tilesAtOnce = 1;
-    std::vector<Quad> boxes;
-    // When it fails, recognize() is still there to find the text.
-    if (detect(image, GLANCE, network->net, gentle, [&] { return isFound || isCancelled(); }, boxes) != Status::Ok) return {};
-    return likelyLines(boxes);
-}
 
 Status Engine::recognize(const Image& image, const std::function<bool()>& isCancelled,
                          const std::function<void(const std::vector<Quad>&)>& onFound, std::vector<Line>& lines, Timings& timings) {
@@ -556,21 +534,16 @@ Status Engine::recognize(const Image& image, const std::function<bool()>& isCanc
     // Giving back the memory of the detector takes a moment. Only the end of this function waits for it, the reading does not.
     std::future<void> cleaning;
     {
-        std::shared_ptr<Network> network = detectorLoading().get();
+        std::unique_ptr<Network> network = detector.get();
         if (!network) return Status::Failed;
-        Status status = detect(image, 1, network->net, options, isCancelled, boxes);
-        isFound = true;
+        Status status = detect(image, network->net, options, isCancelled, boxes);
         if (status != Status::Ok) return status;
         detected = now();
         timings.detectMs = detected - start;
         onFound(likelyLines(boxes));
-        {
-            std::lock_guard<std::mutex> lock(detectorLock);
-            detector = {};
-        }
         if (!options.saveMemory) cleaning = std::async(std::launch::async, [old = std::move(network)]() mutable { old.reset(); });
     }
-    std::shared_ptr<Network> network = recognizer.get();
+    std::unique_ptr<Network> network = recognizer.get();
     if (!network) return Status::Failed;
 
     std::vector<std::string> classes = parseCharset(charset);

@@ -1,11 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // PC only: ocr_cli assets_dir threads tile_pixels < list
-// With GLANCE=1 in the environment it also glances at each image while reading it, which must not change the text.
 // The list has one "raw_rgba_file width height" per line. Prints one line of JSON per image.
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
-#include <future>
 #include <iostream>
 #include <sstream>
 
@@ -54,14 +52,11 @@ int main(int argc, char** argv) {
         ocr::Image image{(const uint8_t*)pixels.data(), w, h, (size_t)w * 4};
         image.backdrop = ocr::pickBackdrop(image);
         ocr::Engine engine([&] { return model("det", det); }, [&] { return model("rec", rec); }, readFile(dir + "/charset.txt"), w, h, options);
-        std::future<std::vector<ocr::Quad>> glancing;
-        if (getenv("GLANCE")) glancing = std::async(std::launch::async, [&] { return engine.glance(image, [] { return false; }); });
         auto status = engine.recognize(image, [] { return false; }, [&](const std::vector<ocr::Quad>& places) { found = places; }, lines, timings);
-        size_t glimpsed = glancing.valid() ? glancing.get().size() : 0;
         rusage usage{};
         getrusage(RUSAGE_SELF, &usage);
-        printf("{\"path\":%s,\"status\":%d,\"det_ms\":%.0f,\"rec_ms\":%.0f,\"peak_mib\":%ld,\"glimpsed\":%zu,\"lines\":[", quoted(path).c_str(),
-               (int)status, timings.detectMs, timings.recognizeMs, usage.ru_maxrss / 1024, glimpsed);
+        printf("{\"path\":%s,\"status\":%d,\"det_ms\":%.0f,\"rec_ms\":%.0f,\"peak_mib\":%ld,\"lines\":[", quoted(path).c_str(),
+               (int)status, timings.detectMs, timings.recognizeMs, usage.ru_maxrss / 1024);
         for (size_t i = 0; i < lines.size(); i++) {
             const ocr::Line& l = lines[i];
             printf("%s{\"text\":%s,\"conf\":%.3f,\"box\":[", i ? "," : "", quoted(l.text).c_str(), l.confidence);

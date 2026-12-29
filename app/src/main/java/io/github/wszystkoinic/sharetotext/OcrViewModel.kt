@@ -15,16 +15,13 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.nio.ByteBuffer
-import kotlin.coroutines.cancellation.CancellationException
 
 sealed interface OcrState {
     data object Loading : OcrState
@@ -49,12 +46,8 @@ class OcrViewModel(context: Context, uri: Uri?) : ViewModel() {
         private set
 
     /** The corners of what look like lines of text. Known well before the text, so that the wait for it feels shorter. */
-    val found: List<FloatArray>
-        get() = exact ?: glimpsed
-
-    // Two states rather than one: they are set on different threads, and the rough one may come last.
-    private var glimpsed: List<FloatArray> by mutableStateOf(emptyList())
-    private var exact: List<FloatArray>? by mutableStateOf(null)
+    var found: List<FloatArray> by mutableStateOf(emptyList())
+        private set
 
     var selection: ClosedRange<Caret>? by mutableStateOf(null)
 
@@ -64,34 +57,29 @@ class OcrViewModel(context: Context, uri: Uri?) : ViewModel() {
     init {
         // Everything off the main thread, which is busy with the first frames of the screen at that time.
         viewModelScope.launch(Dispatchers.IO) {
-            val headerRead = CompletableDeferred<ImageHeader?>()
+            val size = CompletableDeferred<Size?>()
             val opening = async {
-                open(uri, headerRead::complete).also {
+                open(uri, size::complete).also {
                     photo = it
-                    headerRead.complete(null) // for an image that is broken, otherwise it is known already
+                    size.complete(null) // for an image that is broken, otherwise it is known already
                 }
             }
-            val header = headerRead.await()
-            if (header == null) {
+            // While the photo is still being decoded, so that both are ready at about the same time.
+            val engine = size.await()?.let(::startEngine)
+            if (engine == null) {
                 state = OcrState.Message(R.string.error_image)
                 return@launch
             }
-            // While the photo is still being decoded, so that both are ready at about the same time.
-            val engine = startEngine(header.size)
             try {
-                // Ends when the glance has ended too, because both use the engine.
-                coroutineScope {
-                    if (NativeOcr.canGlance(engine)) launch { glance(engine, uri.takeIf { header.hasQuickCopy }, opening) }
-                    val opened = opening.await()
-                    if (opened == null) {
-                        state = OcrState.Message(R.string.error_image)
-                    } else {
-                        oneAtATime.withLock {
-                            // Nothing above notices that the photo has been closed in the meantime.
-                            ensureActive()
-                            state = read(engine, opened)
-                        }
-                    }
+                val opened = opening.await()
+                if (opened == null) {
+                    state = OcrState.Message(R.string.error_image)
+                    return@launch
+                }
+                oneAtATime.withLock {
+                    // Nothing above notices that the photo has been closed in the meantime.
+                    ensureActive()
+                    state = read(engine, opened)
                 }
             } finally {
                 // Last, because it takes a moment and the text is already there.
@@ -107,9 +95,9 @@ class OcrViewModel(context: Context, uri: Uri?) : ViewModel() {
 
     // Decoding an image from an unknown app can fail in many ways, none of which may crash this one.
     // Only the type of the error is logged: messages may contain file names.
-    private fun open(uri: Uri?, onHeader: (ImageHeader) -> Unit): Photo? =
+    private fun open(uri: Uri?, onSize: (Size) -> Unit): Photo? =
         try {
-            uri?.let { loadImage(appContext.contentResolver, it, onHeader) }?.let { Photo(it, it.hasAlpha() && NativeOcr.needsWhite(it)) }
+            uri?.let { loadImage(appContext.contentResolver, it, onSize) }?.let { Photo(it, it.hasAlpha() && NativeOcr.needsWhite(it)) }
         } catch (e: Exception) {
             Log.w(TAG, "Cannot open the image: ${e.javaClass.name}")
             null
@@ -120,7 +108,7 @@ class OcrViewModel(context: Context, uri: Uri?) : ViewModel() {
     private fun read(engine: Long, photo: Photo): OcrState =
         try {
             val lines = NativeOcr.recognize(engine, photo.bitmap, photo.onWhite, cancelFlag) { corners ->
-                exact = corners.toLines()
+                found = List(corners.size / 8) { corners.copyOfRange(8 * it, 8 * it + 8) }
             }
             when {
                 lines == null -> OcrState.Loading
@@ -133,36 +121,6 @@ class OcrViewModel(context: Context, uri: Uri?) : ViewModel() {
         } catch (_: OutOfMemoryError) {
             OcrState.Message(R.string.error_ocr)
         }
-
-    /**
-     * Lights up the bigger text while the rest is still being searched for. With [quickCopyOf] that begins before the photo is
-     * ready. Only an extra, so nothing happens when it fails.
-     */
-    private suspend fun glance(engine: Long, quickCopyOf: Uri?, opening: Deferred<Photo?>) {
-        try {
-            val copy = quickCopyOf?.let { loadQuickCopy(appContext.contentResolver, it) }
-            val corners = if (copy != null) {
-                NativeOcr.glance(engine, copy, onWhite = false, cancelFlag)
-            } else {
-                opening.await()?.let { NativeOcr.glance(engine, it.bitmap, it.onWhite, cancelFlag) }
-            }
-            val photo = opening.await()?.bitmap
-            if (corners == null || photo == null) return
-            if (copy != null) {
-                val (scaleX, scaleY) = photo.width.toFloat() / copy.width to photo.height.toFloat() / copy.height
-                for (i in corners.indices) corners[i] *= if (i % 2 == 0) scaleX else scaleY
-            }
-            glimpsed = corners.toLines()
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Log.w(TAG, "No glance: ${e.javaClass.name}")
-        } catch (_: OutOfMemoryError) {
-            Log.w(TAG, "No glance: out of memory")
-        }
-    }
-
-    private fun FloatArray.toLines(): List<FloatArray> = List(size / 8) { copyOfRange(8 * it, 8 * it + 8) }
 
     private fun startEngine(size: Size): Long {
         val cores = coreCapacities()

@@ -20,24 +20,12 @@ private const val MAX_PIXELS = 24_000_000L
  */
 private const val MAX_SOURCE_PIXELS = 250_000_000L
 
-/** Only JPEG files can be decoded in a low resolution without going through every pixel first. */
-private const val HAS_QUICK_COPY = "image/jpeg"
-
-/** Smaller images are decoded in no time. For bigger ones, those of some files take hundreds of megabytes on the way. */
-private val QUICK_COPY_PIXELS = 5_000_000L..64_000_000L
-
-/** How many times narrower and lower the quick copy is. JPEG files store blocks of 8 x 8 pixels, so 2, 4 and 8 are quick. */
-private const val QUICK_COPY_SAMPLE = 4
-
-/** What is known about an image long before its pixels: the [size] it has in the file, and if [loadQuickCopy] makes sense. */
-class ImageHeader(val size: Size, val hasQuickCopy: Boolean)
-
 /**
- * Decodes a shared image upright (ImageDecoder applies EXIF rotation itself), scaled down if it is huge. [onHeader] is
- * called long before the pixels are there, unless the image is refused.
+ * Decodes a shared image upright (ImageDecoder applies EXIF rotation itself), scaled down if it is huge. [onSize] gets the
+ * size it has in the file, long before the pixels are there, unless the image is refused.
  */
 @Throws(IOException::class)
-fun loadImage(resolver: ContentResolver, uri: Uri, onHeader: (ImageHeader) -> Unit): Bitmap {
+fun loadImage(resolver: ContentResolver, uri: Uri, onSize: (Size) -> Unit): Bitmap {
     // The image comes from another app, so it never gets to point at a file path.
     if (uri.scheme != ContentResolver.SCHEME_CONTENT) throw IOException("not a content uri")
     val bitmap = ImageDecoder.decodeBitmap(ImageDecoder.createSource(resolver, uri)) { decoder, info, _ ->
@@ -50,7 +38,7 @@ fun loadImage(resolver: ContentResolver, uri: Uri, onHeader: (ImageHeader) -> Un
         val (width, height) = info.size.width to info.size.height
         val pixels = width.toLong() * height
         if (pixels > MAX_SOURCE_PIXELS) throw IOException("too many pixels")
-        onHeader(ImageHeader(info.size, info.mimeType == HAS_QUICK_COPY && pixels in QUICK_COPY_PIXELS))
+        onSize(info.size)
         if (pixels > 2 * MAX_PIXELS) {
             // Skips pixels while decoding, so the full size never has to fit in memory.
             decoder.setTargetSampleSize(sampleSize(pixels, MAX_PIXELS))
@@ -67,14 +55,6 @@ fun loadImage(resolver: ContentResolver, uri: Uri, onHeader: (ImageHeader) -> Un
     bitmap.recycle()
     return converted.apply { setHasMipMap(true) }
 }
-
-/** A small copy of an image that [loadImage] has accepted, ready long before the image itself. */
-@Throws(IOException::class)
-fun loadQuickCopy(resolver: ContentResolver, uri: Uri): Bitmap =
-    ImageDecoder.decodeBitmap(ImageDecoder.createSource(resolver, uri)) { decoder, _, _ ->
-        decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
-        decoder.setTargetSampleSize(QUICK_COPY_SAMPLE)
-    }
 
 /** Smallest n for which keeping every n-th pixel in both directions leaves at most [maxPixels]. */
 internal fun sampleSize(pixels: Long, maxPixels: Long): Int = ceil(sqrt(pixels.toDouble() / maxPixels)).toInt()
