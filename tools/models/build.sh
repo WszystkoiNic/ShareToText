@@ -1,6 +1,6 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Rebuilds app/src/main/assets/ocr from the original models. Needs curl, unzip and uv.
+# Rebuilds app/src/main/assets/ocr from the original models. Needs curl, unzip, uv, cmake and a C++ compiler.
 # usage: tools/models/build.sh work_dir [output_dir]
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
@@ -30,10 +30,14 @@ pnnx=$(echo "$work"/pnnx/*/pnnx)
 cd "$work"
 "$pnnx" det.onnx 'inputshape=[1,3,640,640]f32' 'inputshape2=[1,3,1280,960]f32' fp16=1 > det.log
 "$pnnx" rec.onnx 'inputshape=[1,3,48,320]f32' 'inputshape2=[1,3,48,800]f32' fp16=1 > rec.log
-for model in det rec; do
-    cp "$model.ncnn.param" "$out/$model.param"
-done
-cp det.ncnn.bin "$out/det.bin"
 # Not the detector: it would miss some lines.
-uv run --no-project --with numpy==2.5.5 python "$here/compact.py" rec.ncnn.param rec.ncnn.bin "$out/rec.bin"
+uv run --no-project --with numpy==2.5.5 python "$here/compact.py" rec.ncnn.param rec.ncnn.bin rec.compact.bin
+
+cmake -S "$here/../../app/src/main/cpp" -B "$work/pc" -DCMAKE_BUILD_TYPE=Release > cmake.log
+cmake --build "$work/pc" --target ncnn2int8 --parallel 4 >> cmake.log
+"$work/pc/ncnn2int8" det.ncnn.param det.ncnn.bin det.int8.param "$out/det.bin" "$here/det.table" 2> det.int8.log
+"$work/pc/ncnn2int8" rec.ncnn.param rec.compact.bin rec.int8.param "$out/rec.bin" "$here/rec.table" 2> rec.int8.log
+for model in det rec; do
+    uv run --no-project python "$here/int8.py" "$model.ncnn.param" "$model.int8.param" "$out/$model.param"
+done
 (cd "$out" && sha256sum -- *)

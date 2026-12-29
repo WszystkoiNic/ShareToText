@@ -14,7 +14,7 @@ endif()
 set(LAYERS Input Convolution ConvolutionDepthWise BinaryOp Split InnerProduct HardSigmoid GELU Pooling Reshape Interp
     Reduction Deconvolution Concat Sigmoid Padding LayerNorm Gemm Swish Permute MultiHeadAttention Squeeze Softmax
     # Not in the .param files, but created internally by the layers above or by ncnn::Mat helpers.
-    ReLU Flatten Packing Cast)
+    ReLU Flatten Packing Cast Quantize Dequantize Requantize)
 file(STRINGS ${NCNN_DIR}/src/CMakeLists.txt ALL_LAYERS REGEX "^ncnn_add_layer\\(")
 foreach(l IN LISTS ALL_LAYERS)
     string(REGEX REPLACE "^ncnn_add_layer\\(([A-Za-z0-9_]+).*" "\\1" name "${l}")
@@ -32,10 +32,12 @@ if(LAYERS)
 endif()
 
 # DISABLE_EXCEPTION is off so that running out of memory inside ncnn can be reported instead of ending the process.
-foreach(o PLATFORM_API VULKAN INT8 WEIGHT_QUANT BF16 C_API PIXEL PIXEL_ROTATE PIXEL_AFFINE PIXEL_DRAWING DISABLE_EXCEPTION
+foreach(o PLATFORM_API VULKAN WEIGHT_QUANT BF16 C_API PIXEL PIXEL_ROTATE PIXEL_AFFINE PIXEL_DRAWING DISABLE_EXCEPTION
         BUILD_TOOLS BUILD_EXAMPLES BUILD_BENCHMARK BUILD_TESTS INSTALL_SDK)
     set(NCNN_${o} OFF CACHE BOOL "" FORCE)
 endforeach()
+# For the layers that tools/models/build.sh turns into 8-bit integers.
+set(NCNN_INT8 ON CACHE BOOL "" FORCE)
 # The OpenMP runtime of the NDK, not the small one inside ncnn: that one wakes the threads one after another for every layer,
 # which makes finding the text up to a fifth slower on a phone.
 set(NCNN_SIMPLEOMP OFF CACHE BOOL "" FORCE)
@@ -53,7 +55,7 @@ if(NOT CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64|arm64")
     endforeach()
 endif()
 add_subdirectory(${NCNN_DIR} ncnn EXCLUDE_FROM_ALL)
-target_compile_options(ncnn PRIVATE -Wno-unused-variable)
+target_compile_options(ncnn PRIVATE -Wno-unused-variable -Wno-unused-parameter)
 
 set(SOURCES ocr.cpp geometry.cpp)
 if(ANDROID)
@@ -65,6 +67,9 @@ else()
     add_executable(ocr_cli ${SOURCES} ocr_cli.cpp)
     target_link_libraries(ocr_cli ncnn pthread)
     set(TARGET ocr_cli)
+    # Used by tools/models/build.sh.
+    add_executable(ncnn2int8 EXCLUDE_FROM_ALL ${NCNN_DIR}/tools/quantize/ncnn2int8.cpp)
+    target_link_libraries(ncnn2int8 ncnn)
     add_executable(geometry_test geometry.cpp geometry_test.cpp)
     enable_testing()
     add_test(NAME geometry COMMAND geometry_test)

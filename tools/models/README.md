@@ -18,6 +18,12 @@ Changes made to the originals:
 - `compact.py` then stores every weight of the recognizer in one byte, as a position in a table of 256 values that each
   layer has of its own. That halves the file without more reading errors. ncnn turns the weights back into floats when it
   loads the model, so the speed stays the same.
+- `ncnn2int8` from the ncnn submodule turns the 1x1 convolutions of both models and the matrix layers of the recognizer into
+  8-bit integers, which phones compute faster. Everything else stays in floats: a detector with nothing but integers was not
+  faster and took 250 MB more memory. `int8.py` then marks these layers in the `.param` files.
+- That needs to know how large the numbers in each layer get. `det.table` and `rec.table` hold this, measured with
+  `ncnn2table` (`method=aciq`) on 30 images: screenshots, photos of print and generated pages. The images are private, so they
+  are not here. Tested on images that were not used for measuring, the models make about as many mistakes as before (3.0% of the characters, 2.9% before).
 
 ncnn itself (BSD 3-Clause) is built from source, see the `third_party/ncnn` submodule.
 
