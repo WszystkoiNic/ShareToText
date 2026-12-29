@@ -1,0 +1,5 @@
+A calmer light, and a quicker read.
+
+* All of the text lights up at once, when it is ready to copy. Nothing that lights up goes out again.
+* Text is read faster, and the app is smaller.
+* The buttons on the photo are easy to see in every theme.
