@@ -123,7 +123,7 @@ fun List<Word>.nearest(x: Float, y: Float, maxDistance: Float = Float.MAX_VALUE)
 
 /** The place between characters that is closest to a point. There has to be at least one word. */
 fun List<Word>.caretAt(x: Float, y: Float): Caret {
-    val word = indices.minBy { distance(this[it].corners, x, y) }
+    val word = checkNotNull(nearest(x, y))
     return Caret(word, this[word].charsBefore(x, y))
 }
 

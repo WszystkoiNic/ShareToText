@@ -14,7 +14,7 @@ endif()
 set(LAYERS Input Convolution ConvolutionDepthWise BinaryOp Split InnerProduct HardSigmoid GELU Pooling Reshape Interp
     Reduction Deconvolution Concat Sigmoid Padding LayerNorm Gemm Swish Permute MultiHeadAttention Squeeze Softmax
     # Not in the .param files, but created internally by the layers above or by ncnn::Mat helpers.
-    ReLU Flatten Packing Cast Crop)
+    ReLU Flatten Packing Cast)
 file(STRINGS ${NCNN_DIR}/src/CMakeLists.txt ALL_LAYERS REGEX "^ncnn_add_layer\\(")
 foreach(l IN LISTS ALL_LAYERS)
     string(REGEX REPLACE "^ncnn_add_layer\\(([A-Za-z0-9_]+).*" "\\1" name "${l}")

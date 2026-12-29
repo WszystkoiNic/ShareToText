@@ -85,9 +85,9 @@ private fun splitAtWideSpaces(line: OcrLine): List<OcrLine> {
 private fun quarterTurns(lines: List<OcrLine>): Int {
     val votes = FloatArray(4)
     for (line in lines) {
-        val x = line.corners[2] + line.corners[4] - line.corners[0] - line.corners[6]
-        val y = line.corners[3] + line.corners[5] - line.corners[1] - line.corners[7]
-        val turns = if (abs(x) >= abs(y)) (if (x > 0) 0 else 2) else (if (y > 0) 1 else 3)
+        val direction = Direction(line.corners)
+        val (x, y) = direction.alongX to direction.alongY
+        val turns = if (direction.isVertical) (if (y > 0) 1 else 3) else (if (x > 0) 0 else 2)
         votes[turns] += maxOf(abs(x), abs(y))
     }
     return votes.indices.maxBy { votes[it] }
@@ -191,8 +191,8 @@ private fun joinPieces(boxes: List<Box>): List<Box> {
 
 /** Lines that belong together. */
 private class Block(val boxes: List<Box>) {
-    val left = boxes.minOf { it.left }
-    val right = boxes.maxOf { it.right }
+    val left = boxes.left
+    val right = boxes.right
     val top = boxes.minOf { it.top }
     val bottom = boxes.maxOf { it.bottom }
     val lineHeight = boxes.map { it.height }.median()

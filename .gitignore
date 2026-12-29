@@ -7,6 +7,7 @@
 
 # OCR benchmark images, may contain private screenshots
 /testdata/
+/ref/
 
 # Signing keys and secrets
 *.jks
