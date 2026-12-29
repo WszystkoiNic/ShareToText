@@ -443,6 +443,13 @@ std::unique_ptr<Network> load(const Engine::Source& source, int threads, bool sa
 } // namespace
 
 float pickBackdrop(const Image& image) {
+    // Most images are solid even if they could be transparent, which is quick to find out.
+    uint8_t opaque = 255;
+    for (int y = 0; y < image.height && opaque == 255; y++) {
+        const uint8_t* p = image.pixels + y * image.stride;
+        for (int x = 0; x < image.width; x++) opaque &= p[4 * (size_t)x + 3];
+    }
+    if (opaque == 255) return 0;
     uint64_t light = 0, alpha = 0, solidLight = 0, solid = 0;
     for (int y = 0; y < image.height; y++) {
         const uint8_t* p = image.pixels + y * image.stride;
@@ -457,7 +464,6 @@ float pickBackdrop(const Image& image) {
             }
         }
     }
-    if (solid == (uint64_t)image.width * image.height) return 0;
     // The soft edges of letters are the pixels that are partly transparent, so their brightness tells which text it is.
     // Images without any, like GIFs, are judged by everything they show.
     if (alpha == 0) light = solidLight, alpha = 4 * 255 * solid;
