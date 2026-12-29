@@ -41,4 +41,13 @@ class ThreadCountTest {
         assertEquals(1, findThreadCount(listOf(1024)))
         assertEquals(4, findThreadCount(emptyList()))
     }
+
+    @Test
+    fun `parts of an image are searched at the same time only with enough memory`() {
+        assertEquals(1, tilesAtOnce(-100_000_000))
+        assertEquals(1, tilesAtOnce(1_400_000_000))
+        assertEquals(2, tilesAtOnce(1_500_000_000))
+        assertEquals(3, tilesAtOnce(2_000_000_000))
+        assertEquals(3, tilesAtOnce(12_000_000_000))
+    }
 }

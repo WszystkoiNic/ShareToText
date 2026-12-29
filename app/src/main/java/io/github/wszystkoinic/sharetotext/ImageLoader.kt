@@ -6,6 +6,7 @@ import android.graphics.Bitmap
 import android.graphics.ColorSpace
 import android.graphics.ImageDecoder
 import android.net.Uri
+import android.util.Size
 import java.io.IOException
 import kotlin.math.ceil
 import kotlin.math.sqrt
@@ -19,9 +20,12 @@ private const val MAX_PIXELS = 24_000_000L
  */
 private const val MAX_SOURCE_PIXELS = 250_000_000L
 
-/** Decodes a shared image upright (ImageDecoder applies EXIF rotation itself), scaled down if it is huge. */
+/**
+ * Decodes a shared image upright (ImageDecoder applies EXIF rotation itself), scaled down if it is huge. [onSize] gets the
+ * size it has in the file, long before the pixels are there, unless the image is refused.
+ */
 @Throws(IOException::class)
-fun loadImage(resolver: ContentResolver, uri: Uri): Bitmap {
+fun loadImage(resolver: ContentResolver, uri: Uri, onSize: (Size) -> Unit): Bitmap {
     // The image comes from another app, so it never gets to point at a file path.
     if (uri.scheme != ContentResolver.SCHEME_CONTENT) throw IOException("not a content uri")
     val bitmap = ImageDecoder.decodeBitmap(ImageDecoder.createSource(resolver, uri)) { decoder, info, _ ->
@@ -34,6 +38,7 @@ fun loadImage(resolver: ContentResolver, uri: Uri): Bitmap {
         val (width, height) = info.size.width to info.size.height
         val pixels = width.toLong() * height
         if (pixels > MAX_SOURCE_PIXELS) throw IOException("too many pixels")
+        onSize(info.size)
         if (pixels > 2 * MAX_PIXELS) {
             // Skips pixels while decoding, so the full size never has to fit in memory.
             decoder.setTargetSampleSize(sampleSize(pixels, MAX_PIXELS))

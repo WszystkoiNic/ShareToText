@@ -165,43 +165,77 @@ int tileLength(int total, int longest) {
     }
 }
 
-Status detect(const Image& image, const ncnn::Net& net, const Options& options, const std::function<bool()>& isCancelled,
-              ncnn::PoolAllocator& blobs, ncnn::PoolAllocator& workspace, std::vector<Quad>& boxes) {
-    float longSide = std::max(image.width, image.height), shortSide = std::min(image.width, image.height);
-    float scale = std::min(1.f, std::max(DETECTOR_LONG_SIDE / longSide, DETECTOR_MIN_SHORT_SIDE / shortSide));
-    int width = roundToStride(image.width * scale), height = roundToStride(image.height * scale);
+// How an image goes through the detector, which needs hundreds of bytes of memory per pixel: big ones in overlapping tiles.
+struct Tiling {
+    // A tile starts at `start` along the longer side. Its result is used between `from` and `to`.
+    struct Tile {
+        int start, from, to;
+    };
+    int width, height; // of the whole image as the detector sees it
+    bool tall;
+    int length; // of each tile, across the image they are as wide as it is
+    std::vector<Tile> tiles;
+};
 
-    // The detector needs hundreds of bytes of memory per pixel, so big images go through it in overlapping tiles.
+Tiling cutIntoTiles(int imageWidth, int imageHeight, int maxTilePixels) {
+    float longSide = std::max(imageWidth, imageHeight), shortSide = std::min(imageWidth, imageHeight);
+    float scale = std::min(1.f, std::max(DETECTOR_LONG_SIDE / longSide, DETECTOR_MIN_SHORT_SIDE / shortSide));
+    Tiling tiling;
+    tiling.width = roundToStride(imageWidth * scale);
+    tiling.height = roundToStride(imageHeight * scale);
+    tiling.tall = tiling.height >= tiling.width;
+    int total = std::max(tiling.width, tiling.height), across = std::min(tiling.width, tiling.height);
+    tiling.length = tileLength(total, std::max(maxTilePixels / across, 2 * TILE_OVERLAP));
+    for (int start = 0, done = 0; done < total; start += tiling.length - TILE_OVERLAP) {
+        start = std::min(start, total - tiling.length);
+        int end = start + tiling.length == total ? total : start + tiling.length - TILE_OVERLAP / 2;
+        tiling.tiles.push_back({start, done, end});
+        done = end;
+    }
+    return tiling;
+}
+
+Status detect(const Image& image, const ncnn::Net& net, const Options& options, const std::function<bool()>& isCancelled,
+              std::vector<Quad>& boxes) {
+    const Tiling tiling = cutIntoTiles(image.width, image.height, options.maxTilePixels);
+    const int width = tiling.width, height = tiling.height;
+    const bool tall = tiling.tall;
     // Tiles are joined as probability maps, not as boxes: a line that crosses a seam stays in one piece.
-    bool tall = height >= width;
-    int length = tall ? height : width, across = tall ? width : height;
-    int tile = tileLength(length, std::max(options.maxTilePixels / across, 2 * TILE_OVERLAP));
     std::vector<uint8_t> map((size_t)width * height);
-    for (int start = 0, done = 0; done < length;) {
-        if (isCancelled()) return Status::Cancelled;
-        start = std::min(start, length - tile);
-        int x = tall ? 0 : start, y = tall ? start : 0, w = tall ? width : tile, h = tall ? tile : height;
+    std::atomic<size_t> next{0};
+    std::atomic<bool> failed{false};
+    auto findIn = [&](const Tiling::Tile& tile, ncnn::PoolAllocator& blobs, ncnn::PoolAllocator& workspace) {
+        int x = tall ? 0 : tile.start, y = tall ? tile.start : 0, w = tall ? width : tiling.length, h = tall ? tiling.length : height;
         ncnn::Extractor extractor = net.create_extractor();
         extractor.set_blob_allocator(&blobs);
         extractor.set_workspace_allocator(&workspace);
         ncnn::Mat output;
         {
             ncnn::Mat input = detectorInput(image, width, height, x, y, w, h, options.findThreads);
-            if (input.empty() || extractor.input("in0", input) != 0) return Status::Failed;
+            if (input.empty() || extractor.input("in0", input) != 0) return false;
         }
-        if (extractor.extract("out0", output) != 0 || output.w != w || output.h != h) return Status::Failed;
-        bool last = start + tile == length;
-        int end = last ? length : start + tile - TILE_OVERLAP / 2;
-        for (int ty = tall ? done - start : 0; ty < (tall ? end - start : h); ty++) {
-            const float* from = output.channel(0).row(ty);
-            uint8_t* to = map.data() + (size_t)(y + ty) * width + x;
-            for (int tx = tall ? 0 : done - start; tx < (tall ? w : end - start); tx++) {
-                to[tx] = (uint8_t)std::lround(std::clamp(from[tx], 0.f, 1.f) * 255);
+        if (extractor.extract("out0", output) != 0 || output.w != w || output.h != h) return false;
+        int left = tall ? 0 : tile.from, right = tall ? width : tile.to, top = tall ? tile.from : 0, bottom = tall ? tile.to : height;
+        for (int my = top; my < bottom; my++) {
+            const float* from = output.channel(0).row(my - y);
+            uint8_t* to = map.data() + (size_t)my * width;
+            for (int mx = left; mx < right; mx++) to[mx] = (uint8_t)std::lround(std::clamp(from[mx - x], 0.f, 1.f) * 255);
+        }
+        return true;
+    };
+    onThreads(std::min(options.tilesAtOnce, (int)tiling.tiles.size()), [&] {
+        try {
+            ncnn::PoolAllocator blobs, workspace;
+            for (size_t i; !failed && !isCancelled() && (i = next++) < tiling.tiles.size();) {
+                if (!findIn(tiling.tiles[i], blobs, workspace)) failed = true;
             }
+        } catch (...) {
+            failed = true; // stops the other threads
+            throw;
         }
-        done = end;
-        start += tile - TILE_OVERLAP;
-    }
+    });
+    if (isCancelled()) return Status::Cancelled;
+    if (failed) return Status::Failed;
 
     boxes = findTextBoxes(map, width, height);
     float sx = (float)image.width / width, sy = (float)image.height / height;
@@ -470,8 +504,13 @@ float pickBackdrop(const Image& image) {
     return 2 * light > alpha ? 0 : 1;
 }
 
-Engine::Engine(Source detectorSource, Source recognizerSource, std::string charset, const Options& options)
-    : options(options), charset(std::move(charset)) {
+Engine::Engine(Source detectorSource, Source recognizerSource, std::string charset, int width, int height, const Options& given)
+    : options(given), charset(std::move(charset)) {
+    // Tiles next to each other keep the threads busier than the layers of one tile do: many layers cannot be split among more
+    // than two or three. The threads are shared out now, because a network is loaded for a certain number of them.
+    int tiles = (int)cutIntoTiles(width, height, options.maxTilePixels).tiles.size();
+    options.tilesAtOnce = std::clamp(std::min(tiles, options.tilesAtOnce), 1, std::max(1, options.findThreads / 2));
+    options.findThreads /= options.tilesAtOnce;
     // ncnn looks up what the processor can do on first use, which must not happen on two threads at once.
     ncnn::get_cpu_count();
     keepOpenMpRunning();
@@ -492,16 +531,17 @@ Status Engine::recognize(const Image& image, const std::function<bool()>& isCanc
     double start = now();
     std::vector<Quad> boxes;
     double detected;
+    // Giving back the memory of the detector takes a moment. Only the end of this function waits for it, the reading does not.
+    std::future<void> cleaning;
     {
-        ncnn::PoolAllocator blobs, workspace;
         std::unique_ptr<Network> network = detector.get();
         if (!network) return Status::Failed;
-        Status status = detect(image, network->net, options, isCancelled, blobs, workspace, boxes);
+        Status status = detect(image, network->net, options, isCancelled, boxes);
         if (status != Status::Ok) return status;
         detected = now();
         timings.detectMs = detected - start;
-        // Before the memory of the detector is given back, which takes a moment.
         onFound(likelyLines(boxes));
+        if (!options.saveMemory) cleaning = std::async(std::launch::async, [old = std::move(network)]() mutable { old.reset(); });
     }
     std::unique_ptr<Network> network = recognizer.get();
     if (!network) return Status::Failed;

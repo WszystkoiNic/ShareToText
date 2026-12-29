@@ -41,6 +41,7 @@ int main(int argc, char** argv) {
     ocr::Options options;
     options.findThreads = options.readThreads = atoi(argv[2]);
     options.maxTilePixels = atoi(argv[3]);
+    if (const char* tiles = getenv("TILES_AT_ONCE")) options.tilesAtOnce = atoi(tiles);
     std::string path;
     for (int w, h; std::cin >> path >> w >> h;) {
         std::string pixels = readFile(path);
@@ -50,7 +51,7 @@ int main(int argc, char** argv) {
         ocr::Timings timings;
         ocr::Image image{(const uint8_t*)pixels.data(), w, h, (size_t)w * 4};
         image.backdrop = ocr::pickBackdrop(image);
-        ocr::Engine engine([&] { return model("det", det); }, [&] { return model("rec", rec); }, readFile(dir + "/charset.txt"), options);
+        ocr::Engine engine([&] { return model("det", det); }, [&] { return model("rec", rec); }, readFile(dir + "/charset.txt"), w, h, options);
         auto status = engine.recognize(image, [] { return false; }, [&](const std::vector<ocr::Quad>& places) { found = places; }, lines, timings);
         rusage usage{};
         getrusage(RUSAGE_SELF, &usage);

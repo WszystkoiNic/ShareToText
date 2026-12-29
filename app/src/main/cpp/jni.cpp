@@ -132,18 +132,20 @@ Java_io_github_wszystkoinic_sharetotext_NativeOcr_needsWhite(JNIEnv* env, jobjec
 
 // Returns 0 when there is no memory, or no thread, left for it. The asset manager has to outlive the engine.
 extern "C" JNIEXPORT jlong JNICALL
-Java_io_github_wszystkoinic_sharetotext_NativeOcr_start(JNIEnv* env, jobject, jobject assetManager, jint findThreads,
-                                                        jint readThreads, jboolean saveMemory) {
+Java_io_github_wszystkoinic_sharetotext_NativeOcr_start(JNIEnv* env, jobject, jobject assetManager, jint width, jint height,
+                                                        jint findThreads, jint tilesAtOnce, jint readThreads,
+                                                        jboolean saveMemory) {
     try {
         AAssetManager* assets = AAssetManager_fromJava(env, assetManager);
         ocr::Options options;
         options.findThreads = findThreads;
+        options.tilesAtOnce = tilesAtOnce;
         options.readThreads = readThreads;
         options.saveMemory = saveMemory;
         return reinterpret_cast<jlong>(new ocr::Engine(
             [=] { return openModel(assets, "ocr/det.param", "ocr/det.bin"); },
             [=] { return openModel(assets, "ocr/rec.param", "ocr/rec.bin"); },
-            text(openAsset(assets, "ocr/charset.txt")), options));
+            text(openAsset(assets, "ocr/charset.txt")), width, height, options));
     } catch (const std::exception&) {
         return 0;
     }

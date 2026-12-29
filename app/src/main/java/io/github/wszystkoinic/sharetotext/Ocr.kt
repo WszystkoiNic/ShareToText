@@ -34,9 +34,18 @@ internal object NativeOcr {
 
     /**
      * Starts loading what is needed to read one image and returns at once. The result is for [recognize], and [stop] has to
-     * be called with it in the end. [assets] must be those of the application, which are never closed.
+     * be called with it in the end. [assets] must be those of the application, which are never closed. [width] and [height]
+     * are about those of the image, only the speed depends on them.
      */
-    external fun start(assets: AssetManager, findThreads: Int, readThreads: Int, saveMemory: Boolean): Long
+    external fun start(
+        assets: AssetManager,
+        width: Int,
+        height: Int,
+        findThreads: Int,
+        tilesAtOnce: Int,
+        readThreads: Int,
+        saveMemory: Boolean,
+    ): Long
 
     /** Frees everything that [start] took. */
     external fun stop(engine: Long)
@@ -91,3 +100,19 @@ fun threadCount(capacities: List<Int>): Int {
         1.0 / (threads * fastestFirst[threads - 1]) + 1.0 / fastestFirst.take(threads).sum()
     }
 }
+
+/** Twice what a 12 megapixel photo needs when one part of it is searched after the other. */
+private const val COMFORTABLE_MEMORY = 1_000_000_000L
+
+/** Twice what each further part takes that is searched at the same time. */
+private const val MEMORY_PER_TILE = 450_000_000L
+
+/** Big images have more parts than this only when they are very long. */
+private const val MAX_TILES_AT_ONCE = 3
+
+/** Whether the memory that reading a big photo takes could make the system close other apps, or this one. */
+fun isMemoryShort(spare: Long): Boolean = spare < COMFORTABLE_MEMORY
+
+/** In how many parts of a big image the text may be searched at the same time, given how many bytes of memory are to [spare]. */
+fun tilesAtOnce(spare: Long): Int =
+    (1 + (spare - COMFORTABLE_MEMORY) / MEMORY_PER_TILE).coerceIn(1, MAX_TILES_AT_ONCE.toLong()).toInt()

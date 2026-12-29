@@ -48,6 +48,8 @@ struct Options {
     // Finding the text splits the work evenly and waits for the slowest thread. Reading does not, each thread takes the next
     // line when it is free.
     int findThreads = 4;
+    // How many tiles of a big image may be searched at the same time, sharing those threads. Each takes 150 to 250 MB.
+    int tilesAtOnce = 1;
     int readThreads = 4;
     int maxTilePixels = 1600000;
     // Same result with less memory, but slower.
@@ -75,8 +77,8 @@ public:
     using Source = std::function<Model()>;
 
     // The sources are called on other threads. When they throw, recognize() does. The charset has one character per line,
-    // in the order of the recognizer's output classes.
-    Engine(Source detector, Source recognizer, std::string charset, const Options& options);
+    // in the order of the recognizer's output classes. The size is that of the image, only the speed depends on it.
+    Engine(Source detector, Source recognizer, std::string charset, int width, int height, const Options& options);
     // Waits for models that are still being loaded.
     ~Engine();
 

@@ -6,6 +6,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.net.Uri
 import android.util.Log
+import android.util.Size
 import androidx.annotation.StringRes
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -13,7 +14,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -54,12 +57,21 @@ class OcrViewModel(context: Context, uri: Uri?) : ViewModel() {
     init {
         // Everything off the main thread, which is busy with the first frames of the screen at that time.
         viewModelScope.launch(Dispatchers.IO) {
-            val cores = coreCapacities()
-            // Before the photo, so that both are ready at about the same time.
-            val engine = NativeOcr.start(appContext.assets, findThreadCount(cores), threadCount(cores), isMemoryShort())
+            val size = CompletableDeferred<Size?>()
+            val opening = async {
+                open(uri, size::complete).also {
+                    photo = it
+                    size.complete(null) // for an image that is broken, otherwise it is known already
+                }
+            }
+            // While the photo is still being decoded, so that both are ready at about the same time.
+            val engine = size.await()?.let(::startEngine)
+            if (engine == null) {
+                state = OcrState.Message(R.string.error_image)
+                return@launch
+            }
             try {
-                val opened = open(uri)
-                photo = opened
+                val opened = opening.await()
                 if (opened == null) {
                     state = OcrState.Message(R.string.error_image)
                     return@launch
@@ -83,9 +95,9 @@ class OcrViewModel(context: Context, uri: Uri?) : ViewModel() {
 
     // Decoding an image from an unknown app can fail in many ways, none of which may crash this one.
     // Only the type of the error is logged: messages may contain file names.
-    private fun open(uri: Uri?): Photo? =
+    private fun open(uri: Uri?, onSize: (Size) -> Unit): Photo? =
         try {
-            uri?.let { loadImage(appContext.contentResolver, it) }?.let { Photo(it, it.hasAlpha() && NativeOcr.needsWhite(it)) }
+            uri?.let { loadImage(appContext.contentResolver, it, onSize) }?.let { Photo(it, it.hasAlpha() && NativeOcr.needsWhite(it)) }
         } catch (e: Exception) {
             Log.w(TAG, "Cannot open the image: ${e.javaClass.name}")
             null
@@ -110,11 +122,20 @@ class OcrViewModel(context: Context, uri: Uri?) : ViewModel() {
             OcrState.Message(R.string.error_ocr)
         }
 
-    /** Whether the memory that reading a big photo takes could make the system close other apps, or this one. */
-    private fun isMemoryShort(): Boolean {
+    private fun startEngine(size: Size): Long {
+        val cores = coreCapacities()
         val memory = ActivityManager.MemoryInfo()
         appContext.getSystemService(ActivityManager::class.java).getMemoryInfo(memory)
-        return memory.availMem - memory.threshold < COMFORTABLE_MEMORY
+        val spare = memory.availMem - memory.threshold
+        return NativeOcr.start(
+            appContext.assets,
+            size.width,
+            size.height,
+            findThreadCount(cores),
+            tilesAtOnce(spare),
+            threadCount(cores),
+            isMemoryShort(spare),
+        )
     }
 
     private companion object {
@@ -123,8 +144,5 @@ class OcrViewModel(context: Context, uri: Uri?) : ViewModel() {
         // A photo left with the Home button may still be read when the next one is shared. Reading several at once
         // takes so much memory that the system closes the app.
         val oneAtATime = Mutex()
-
-        // Twice what a 12 megapixel photo needs.
-        const val COMFORTABLE_MEMORY = 1_000_000_000L
     }
 }
