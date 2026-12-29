@@ -9,10 +9,6 @@
 namespace ocr {
 namespace {
 
-// How many times longer than high a box has to be. Icons, which often look like text at first, are about square.
-// On the test images 94% of the boxes this long hold text, and 6% of the lines of text are shorter.
-constexpr float LIKELY_LINE = 1.5f;
-
 // Values the PP-OCRv6 small detector was published with (inference.yml).
 constexpr int PIXEL_THRESHOLD = 51; // 0.2 * 255
 constexpr float BOX_THRESHOLD = 0.45f;
@@ -178,17 +174,6 @@ std::vector<Quad> findTextBoxes(const std::vector<uint8_t>& map, int width, int 
         boxes.push_back(toQuad(rect, area * UNCLIP_RATIO / (2 * (rect.width + rect.height))));
     }
     return boxes;
-}
-
-std::vector<Quad> likelyLines(const std::vector<Quad>& boxes) {
-    std::vector<Quad> lines;
-    for (const Quad& box : boxes) {
-        const Point* p = box.p;
-        float width = std::hypot(p[1].x - p[0].x, p[1].y - p[0].y), height = std::hypot(p[3].x - p[0].x, p[3].y - p[0].y);
-        if (std::max(width, height) < LIKELY_LINE * std::min(width, height)) continue;
-        lines.push_back(width >= height ? box : Quad{{p[1], p[2], p[3], p[0]}});
-    }
-    return lines;
 }
 
 } // namespace ocr

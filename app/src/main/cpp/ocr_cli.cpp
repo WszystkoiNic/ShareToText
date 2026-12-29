@@ -47,12 +47,11 @@ int main(int argc, char** argv) {
         std::string pixels = readFile(path);
         if (pixels.size() != (size_t)w * h * 4) return 3;
         std::vector<ocr::Line> lines;
-        std::vector<ocr::Quad> found;
         ocr::Timings timings;
         ocr::Image image{(const uint8_t*)pixels.data(), w, h, (size_t)w * 4};
         image.backdrop = ocr::pickBackdrop(image);
         ocr::Engine engine([&] { return model("det", det); }, [&] { return model("rec", rec); }, readFile(dir + "/charset.txt"), w, h, options);
-        auto status = engine.recognize(image, [] { return false; }, [&](const std::vector<ocr::Quad>& places) { found = places; }, lines, timings);
+        auto status = engine.recognize(image, [] { return false; }, lines, timings);
         rusage usage{};
         getrusage(RUSAGE_SELF, &usage);
         printf("{\"path\":%s,\"status\":%d,\"det_ms\":%.0f,\"rec_ms\":%.0f,\"peak_mib\":%ld,\"lines\":[", quoted(path).c_str(),
@@ -64,12 +63,6 @@ int main(int argc, char** argv) {
             printf("],\"pos\":[");
             for (size_t k = 0; k < l.positions.size(); k++) printf("%s%.4f", k ? "," : "", l.positions[k]);
             printf("]}");
-        }
-        printf("],\"found\":[");
-        for (size_t i = 0; i < found.size(); i++) {
-            printf("%s[", i ? "," : "");
-            for (int k = 0; k < 4; k++) printf("%s[%.1f,%.1f]", k ? "," : "", found[i].p[k].x, found[i].p[k].y);
-            printf("]");
         }
         printf("]}\n");
         fflush(stdout);

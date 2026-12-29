@@ -16,11 +16,6 @@ import java.nio.ByteBuffer
  */
 class OcrLine(val text: String, val corners: FloatArray, val positions: FloatArray)
 
-/** Hears where in the image there seems to be text: 8 numbers for each line, in the order of [OcrLine.corners]. */
-fun interface FoundListener {
-    fun onFound(corners: FloatArray)
-}
-
 internal object NativeOcr {
     init {
         System.loadLibrary("ocr")
@@ -53,14 +48,13 @@ internal object NativeOcr {
     /**
      * Blocks until the image is read. Works once for each [engine]. [bitmap] must be a software ARGB_8888 bitmap. [onWhite] tells what is behind its
      * transparent parts: white, or black like the screen. Setting the first byte of the direct buffer [cancelFlag] from
-     * another thread stops the work early, the result is null then. [listener] is called on this thread, halfway through.
+     * another thread stops the work early, the result is null then.
      */
     external fun recognize(
         engine: Long,
         bitmap: Bitmap,
         onWhite: Boolean,
         cancelFlag: ByteBuffer,
-        listener: FoundListener,
     ): Array<OcrLine>?
 
     /** Gives back what [recognize] used. Otherwise hundreds of megabytes stay taken for as long as the photo is open. */

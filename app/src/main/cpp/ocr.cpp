@@ -525,8 +525,7 @@ Engine::Engine(Source detectorSource, Source recognizerSource, std::string chars
 
 Engine::~Engine() = default;
 
-Status Engine::recognize(const Image& image, const std::function<bool()>& isCancelled,
-                         const std::function<void(const std::vector<Quad>&)>& onFound, std::vector<Line>& lines, Timings& timings) {
+Status Engine::recognize(const Image& image, const std::function<bool()>& isCancelled, std::vector<Line>& lines, Timings& timings) {
     if (std::min(image.width, image.height) < MIN_IMAGE_SIDE) return Status::Ok;
     double start = now();
     std::vector<Quad> boxes;
@@ -540,7 +539,6 @@ Status Engine::recognize(const Image& image, const std::function<bool()>& isCanc
         if (status != Status::Ok) return status;
         detected = now();
         timings.detectMs = detected - start;
-        onFound(likelyLines(boxes));
         if (!options.saveMemory) cleaning = std::async(std::launch::async, [old = std::move(network)]() mutable { old.reset(); });
     }
     std::unique_ptr<Network> network = recognizer.get();
