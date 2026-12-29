@@ -34,10 +34,12 @@ static std::string quoted(const std::string& s) {
 int main(int argc, char** argv) {
     if (argc != 4) return 2;
     std::string dir = argv[1], det = readFile(dir + "/det.bin"), rec = readFile(dir + "/rec.bin");
-    ocr::Models models{readFile(dir + "/det.param"), (const uint8_t*)det.data(), readFile(dir + "/rec.param"),
-                       (const uint8_t*)rec.data(), readFile(dir + "/charset.txt")};
+    // The strings outlive every engine, so nobody has to own the weights.
+    auto model = [&](const std::string& name, const std::string& weights) {
+        return ocr::Model{readFile(dir + "/" + name + ".param"), {std::shared_ptr<void>(), (const uint8_t*)weights.data()}};
+    };
     ocr::Options options;
-    options.threads = atoi(argv[2]);
+    options.findThreads = options.readThreads = atoi(argv[2]);
     options.maxTilePixels = atoi(argv[3]);
     std::string path;
     for (int w, h; std::cin >> path >> w >> h;) {
@@ -48,8 +50,8 @@ int main(int argc, char** argv) {
         ocr::Timings timings;
         ocr::Image image{(const uint8_t*)pixels.data(), w, h, (size_t)w * 4};
         image.backdrop = ocr::pickBackdrop(image);
-        auto status = ocr::recognize(image, models, options, [] { return false; },
-                                     [&](const std::vector<ocr::Quad>& places) { found = places; }, lines, timings);
+        ocr::Engine engine([&] { return model("det", det); }, [&] { return model("rec", rec); }, readFile(dir + "/charset.txt"), options);
+        auto status = engine.recognize(image, [] { return false; }, [&](const std::vector<ocr::Quad>& places) { found = places; }, lines, timings);
         rusage usage{};
         getrusage(RUSAGE_SELF, &usage);
         printf("{\"path\":%s,\"status\":%d,\"det_ms\":%.0f,\"rec_ms\":%.0f,\"peak_mib\":%ld,\"lines\":[", quoted(path).c_str(),

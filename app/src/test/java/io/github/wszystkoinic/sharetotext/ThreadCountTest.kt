@@ -26,4 +26,19 @@ class ThreadCountTest {
         assertEquals(4, threadCount(emptyList()))
         assertEquals(4, threadCount(listOf(0, 1024)))
     }
+
+    @Test
+    fun `finding text leaves two cores for the screen`() {
+        // Measured on the same phone with the loading animation running: 6 threads find the text of a photo 12 percent sooner than 8.
+        assertEquals(6, findThreadCount(listOf(569, 569, 852, 852, 852, 792, 792, 1024)))
+        // Four cores are free here already.
+        assertEquals(4, findThreadCount(listOf(250, 250, 250, 250, 800, 800, 800, 1024)))
+    }
+
+    @Test
+    fun `finding text always has a thread`() {
+        assertEquals(1, findThreadCount(listOf(1024, 1024)))
+        assertEquals(1, findThreadCount(listOf(1024)))
+        assertEquals(4, findThreadCount(emptyList()))
+    }
 }

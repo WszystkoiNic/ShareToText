@@ -27,12 +27,14 @@ Asset openAsset(AAssetManager* assets, const char* path) {
     return asset;
 }
 
-const uint8_t* bytes(const Asset& asset) {
-    return static_cast<const uint8_t*>(AAsset_getBuffer(asset.get()));
-}
 
 std::string text(const Asset& asset) {
-    return {reinterpret_cast<const char*>(bytes(asset)), static_cast<size_t>(AAsset_getLength64(asset.get()))};
+    return {static_cast<const char*>(AAsset_getBuffer(asset.get())), static_cast<size_t>(AAsset_getLength64(asset.get()))};
+}
+
+ocr::Model openModel(AAssetManager* assets, const char* param, const char* weights) {
+    std::shared_ptr<AAsset> asset = openAsset(assets, weights);
+    return {text(openAsset(assets, param)), {asset, static_cast<const uint8_t*>(AAsset_getBuffer(asset.get()))}};
 }
 
 class PixelLock {
@@ -124,12 +126,35 @@ Java_io_github_wszystkoinic_sharetotext_NativeOcr_needsWhite(JNIEnv* env, jobjec
                                              static_cast<int>(info.height), info.stride}) == 1;
 }
 
+// Returns 0 when there is no memory, or no thread, left for it. The asset manager has to outlive the engine.
+extern "C" JNIEXPORT jlong JNICALL
+Java_io_github_wszystkoinic_sharetotext_NativeOcr_start(JNIEnv* env, jobject, jobject assetManager, jint findThreads,
+                                                        jint readThreads, jboolean saveMemory) {
+    try {
+        AAssetManager* assets = AAssetManager_fromJava(env, assetManager);
+        ocr::Options options;
+        options.findThreads = findThreads;
+        options.readThreads = readThreads;
+        options.saveMemory = saveMemory;
+        return reinterpret_cast<jlong>(new ocr::Engine(
+            [=] { return openModel(assets, "ocr/det.param", "ocr/det.bin"); },
+            [=] { return openModel(assets, "ocr/rec.param", "ocr/rec.bin"); },
+            text(openAsset(assets, "ocr/charset.txt")), options));
+    } catch (const std::exception&) {
+        return 0;
+    }
+}
+
+extern "C" JNIEXPORT void JNICALL Java_io_github_wszystkoinic_sharetotext_NativeOcr_stop(JNIEnv*, jobject, jlong engine) {
+    delete reinterpret_cast<ocr::Engine*>(engine);
+}
+
 // Returns null when cancelled.
 extern "C" JNIEXPORT jobjectArray JNICALL
-Java_io_github_wszystkoinic_sharetotext_NativeOcr_recognize(JNIEnv* env, jobject, jobject bitmap, jobject assetManager,
-                                                            jboolean onWhite, jint threads, jboolean saveMemory,
-                                                            jobject cancelFlag, jobject listener) {
+Java_io_github_wszystkoinic_sharetotext_NativeOcr_recognize(JNIEnv* env, jobject, jlong engine, jobject bitmap,
+                                                            jboolean onWhite, jobject cancelFlag, jobject listener) {
     try {
+        if (!engine) throw std::bad_alloc();
         AndroidBitmapInfo info;
         auto* cancelled = static_cast<const uint8_t*>(env->GetDirectBufferAddress(cancelFlag));
         if (!cancelled || AndroidBitmap_getInfo(env, bitmap, &info) != ANDROID_BITMAP_RESULT_SUCCESS ||
@@ -137,14 +162,6 @@ Java_io_github_wszystkoinic_sharetotext_NativeOcr_recognize(JNIEnv* env, jobject
             throwJava(env, "java/lang/IllegalArgumentException", "unsupported bitmap");
             return nullptr;
         }
-        AAssetManager* assets = AAssetManager_fromJava(env, assetManager);
-        Asset det = openAsset(assets, "ocr/det.bin"), rec = openAsset(assets, "ocr/rec.bin");
-        ocr::Models models{text(openAsset(assets, "ocr/det.param")), bytes(det),
-                           text(openAsset(assets, "ocr/rec.param")), bytes(rec),
-                           text(openAsset(assets, "ocr/charset.txt"))};
-        ocr::Options options;
-        options.threads = threads;
-        options.saveMemory = saveMemory;
         std::vector<ocr::Line> lines;
         ocr::Timings timings;
         ocr::Status status;
@@ -153,8 +170,8 @@ Java_io_github_wszystkoinic_sharetotext_NativeOcr_recognize(JNIEnv* env, jobject
             if (!lock.pixels) throw std::bad_alloc();
             ocr::Image image{static_cast<const uint8_t*>(lock.pixels), static_cast<int>(info.width),
                              static_cast<int>(info.height), info.stride, onWhite ? 1.f : 0.f};
-            status = ocr::recognize(
-                image, models, options, [&] { return __atomic_load_n(cancelled, __ATOMIC_RELAXED) != 0; },
+            status = reinterpret_cast<ocr::Engine*>(engine)->recognize(
+                image, [&] { return __atomic_load_n(cancelled, __ATOMIC_RELAXED) != 0; },
                 [&](const std::vector<ocr::Quad>& places) { tellFound(env, listener, places); }, lines, timings);
         }
         if (status == ocr::Status::Cancelled) return nullptr;
@@ -163,9 +180,8 @@ Java_io_github_wszystkoinic_sharetotext_NativeOcr_recognize(JNIEnv* env, jobject
             return nullptr;
         }
         // Sizes and times only, never the text.
-        __android_log_print(ANDROID_LOG_INFO, "ShareToText", "%ux%u: detect %.0f ms, recognize %.0f ms, %d boxes, %d threads%s",
-                            info.width, info.height, timings.detectMs, timings.recognizeMs, timings.lines, threads,
-                            saveMemory ? ", saving memory" : "");
+        __android_log_print(ANDROID_LOG_INFO, "ShareToText", "%ux%u: detect %.0f ms, recognize %.0f ms, %d boxes",
+                            info.width, info.height, timings.detectMs, timings.recognizeMs, timings.lines);
         return toJava(env, lines);
     } catch (const std::bad_alloc&) {
         throwJava(env, "java/lang/OutOfMemoryError", "text recognition");

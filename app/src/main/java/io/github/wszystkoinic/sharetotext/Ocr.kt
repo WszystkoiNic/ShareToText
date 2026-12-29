@@ -33,16 +33,23 @@ internal object NativeOcr {
     external fun needsWhite(bitmap: Bitmap): Boolean
 
     /**
-     * Blocks until the image is read. [bitmap] must be a software ARGB_8888 bitmap. [onWhite] tells what is behind its
+     * Starts loading what is needed to read one image and returns at once. The result is for [recognize], and [stop] has to
+     * be called with it in the end. [assets] must be those of the application, which are never closed.
+     */
+    external fun start(assets: AssetManager, findThreads: Int, readThreads: Int, saveMemory: Boolean): Long
+
+    /** Frees everything that [start] took. */
+    external fun stop(engine: Long)
+
+    /**
+     * Blocks until the image is read. Works once for each [engine]. [bitmap] must be a software ARGB_8888 bitmap. [onWhite] tells what is behind its
      * transparent parts: white, or black like the screen. Setting the first byte of the direct buffer [cancelFlag] from
      * another thread stops the work early, the result is null then. [listener] is called on this thread, halfway through.
      */
     external fun recognize(
+        engine: Long,
         bitmap: Bitmap,
-        assets: AssetManager,
         onWhite: Boolean,
-        threads: Int,
-        saveMemory: Boolean,
         cancelFlag: ByteBuffer,
         listener: FoundListener,
     ): Array<OcrLine>?
@@ -65,6 +72,13 @@ fun coreCapacities(): List<Int> =
     } catch (_: NumberFormatException) {
         emptyList()
     }
+
+/** The photo and the loading animation are drawn while the text is being found, and have to share the cores with it. */
+private const val CORES_FOR_SCREEN = 2
+
+/** How many threads find the text. With all cores in use, every step of it would wait for the one that also draws the screen. */
+fun findThreadCount(capacities: List<Int>): Int =
+    if (capacities.isEmpty()) DEFAULT_THREADS else threadCount(capacities).coerceAtMost((capacities.size - CORES_FOR_SCREEN).coerceAtLeast(1))
 
 /**
  * How many threads read an image fastest. Slow cores are not always worth using: finding the text splits the work

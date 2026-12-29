@@ -54,17 +54,24 @@ class OcrViewModel(context: Context, uri: Uri?) : ViewModel() {
     init {
         // Everything off the main thread, which is busy with the first frames of the screen at that time.
         viewModelScope.launch(Dispatchers.IO) {
-            val opened = open(uri)
-            photo = opened
-            if (opened == null) {
-                state = OcrState.Message(R.string.error_image)
-                return@launch
-            }
-            oneAtATime.withLock {
-                // Nothing above notices that the photo has been closed in the meantime.
-                ensureActive()
-                state = read(opened)
+            val cores = coreCapacities()
+            // Before the photo, so that both are ready at about the same time.
+            val engine = NativeOcr.start(appContext.assets, findThreadCount(cores), threadCount(cores), isMemoryShort())
+            try {
+                val opened = open(uri)
+                photo = opened
+                if (opened == null) {
+                    state = OcrState.Message(R.string.error_image)
+                    return@launch
+                }
+                oneAtATime.withLock {
+                    // Nothing above notices that the photo has been closed in the meantime.
+                    ensureActive()
+                    state = read(engine, opened)
+                }
+            } finally {
                 // Last, because it takes a moment and the text is already there.
+                NativeOcr.stop(engine)
                 NativeOcr.freeMemory()
             }
         }
@@ -86,11 +93,11 @@ class OcrViewModel(context: Context, uri: Uri?) : ViewModel() {
             null
         }
 
-    private fun read(photo: Photo): OcrState =
+    private fun read(engine: Long, photo: Photo): OcrState =
         try {
-            val lines = NativeOcr.recognize(
-                photo.bitmap, appContext.assets, photo.onWhite, threadCount(coreCapacities()), isMemoryShort(), cancelFlag,
-            ) { corners -> found = List(corners.size / 8) { corners.copyOfRange(8 * it, 8 * it + 8) } }
+            val lines = NativeOcr.recognize(engine, photo.bitmap, photo.onWhite, cancelFlag) { corners ->
+                found = List(corners.size / 8) { corners.copyOfRange(8 * it, 8 * it + 8) }
+            }
             when {
                 lines == null -> OcrState.Loading
                 lines.isEmpty() -> OcrState.Message(R.string.no_text)

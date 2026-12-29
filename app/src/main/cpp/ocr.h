@@ -4,6 +4,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <future>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -36,21 +38,23 @@ struct Line {
     std::vector<float> positions;
 };
 
-// The weight buffers must stay valid until recognize() returns.
-struct Models {
-    std::string detParam;
-    const uint8_t* detWeights;
-    std::string recParam;
-    const uint8_t* recWeights;
-    std::string charset; // one character per line, in the order of the model's output classes
+struct Model {
+    std::string param;
+    // Kept for as long as the model is in use.
+    std::shared_ptr<const uint8_t> weights;
 };
 
 struct Options {
-    int threads = 4;
+    // Finding the text splits the work evenly and waits for the slowest thread. Reading does not, each thread takes the next
+    // line when it is free.
+    int findThreads = 4;
+    int readThreads = 4;
     int maxTilePixels = 1600000;
     // Same result with less memory, but slower.
     bool saveMemory = false;
 };
+
+struct Network;
 
 struct Timings {
     double detectMs = 0;
@@ -64,10 +68,28 @@ enum class Status { Ok, Cancelled, Failed };
 // pixels to make it stand out: 0 for black, 1 for white. Also 0 when no pixel is transparent.
 float pickBackdrop(const Image& image);
 
-// Lines come back unordered. isCancelled is polled from several threads. onFound gets the places that look like lines of
-// text as soon as they are known, long before they are read. It is called once, on the calling thread. Short lines are
-// missing there, and a few places turn out to hold no text.
-Status recognize(const Image& image, const Models& models, const Options& options, const std::function<bool()>& isCancelled,
-                 const std::function<void(const std::vector<Quad>&)>& onFound, std::vector<Line>& lines, Timings& timings);
+// Reads one image. Its models are loaded in the background from the moment it is created, so that they can be ready by the
+// time the image is.
+class Engine {
+public:
+    using Source = std::function<Model()>;
+
+    // The sources are called on other threads. When they throw, recognize() does. The charset has one character per line,
+    // in the order of the recognizer's output classes.
+    Engine(Source detector, Source recognizer, std::string charset, const Options& options);
+    // Waits for models that are still being loaded.
+    ~Engine();
+
+    // To be called once. Lines come back unordered. isCancelled is polled from several threads. onFound gets the places that
+    // look like lines of text as soon as they are known, long before they are read. It is called once, on the calling thread.
+    // Short lines are missing there, and a few places turn out to hold no text.
+    Status recognize(const Image& image, const std::function<bool()>& isCancelled,
+                     const std::function<void(const std::vector<Quad>&)>& onFound, std::vector<Line>& lines, Timings& timings);
+
+private:
+    Options options;
+    std::string charset;
+    std::future<std::unique_ptr<Network>> detector, recognizer;
+};
 
 } // namespace ocr

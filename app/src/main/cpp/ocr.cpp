@@ -6,10 +6,9 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
-#include <future>
-#include <memory>
 #include <numeric>
 #include <thread>
+#include <utility>
 
 #include <unistd.h>
 
@@ -19,6 +18,12 @@
 #include "net.h"
 
 namespace ocr {
+
+struct Network {
+    Model model; // the net points into its weights
+    ncnn::Net net;
+};
+
 namespace {
 
 // Long side of the image as seen by the detector. Smaller is faster but loses small print.
@@ -156,7 +161,7 @@ int tileLength(int total, int longest) {
 }
 
 Status detect(const Image& image, const ncnn::Net& net, const Options& options, const std::function<bool()>& isCancelled,
-              std::vector<Quad>& boxes) {
+              ncnn::PoolAllocator& blobs, ncnn::PoolAllocator& workspace, std::vector<Quad>& boxes) {
     float longSide = std::max(image.width, image.height), shortSide = std::min(image.width, image.height);
     float scale = std::min(1.f, std::max(DETECTOR_LONG_SIDE / longSide, DETECTOR_MIN_SHORT_SIDE / shortSide));
     int width = roundToStride(image.width * scale), height = roundToStride(image.height * scale);
@@ -167,7 +172,6 @@ Status detect(const Image& image, const ncnn::Net& net, const Options& options, 
     int length = tall ? height : width, across = tall ? width : height;
     int tile = tileLength(length, std::max(options.maxTilePixels / across, 2 * TILE_OVERLAP));
     std::vector<uint8_t> map((size_t)width * height);
-    ncnn::PoolAllocator blobs, workspace;
     for (int start = 0, done = 0; done < length;) {
         if (isCancelled()) return Status::Cancelled;
         start = std::min(start, length - tile);
@@ -177,7 +181,7 @@ Status detect(const Image& image, const ncnn::Net& net, const Options& options, 
         extractor.set_workspace_allocator(&workspace);
         ncnn::Mat output;
         {
-            ncnn::Mat input = detectorInput(image, width, height, x, y, w, h, options.threads);
+            ncnn::Mat input = detectorInput(image, width, height, x, y, w, h, options.findThreads);
             if (input.empty() || extractor.input("in0", input) != 0) return Status::Failed;
         }
         if (extractor.extract("out0", output) != 0 || output.w != w || output.h != h) return Status::Failed;
@@ -350,8 +354,13 @@ bool isText(const Line& line) {
     return letters > 0 && line.confidence >= (letters <= SHORT_TEXT ? MIN_CONFIDENCE_SHORT : MIN_CONFIDENCE);
 }
 
-std::unique_ptr<ncnn::Net> loadNet(const std::string& param, const uint8_t* weights, int threads, bool saveMemory) {
-    auto net = std::make_unique<ncnn::Net>();
+// Returns null when the network cannot be loaded.
+std::unique_ptr<Network> load(const Engine::Source& source, int threads, bool saveMemory) {
+    // Otherwise the threads keep spinning for 200 ms after every layer, while the photo is still being opened.
+    ncnn::set_kmp_blocktime(0);
+    auto network = std::make_unique<Network>();
+    network->model = source();
+    ncnn::Net* net = &network->net;
     net->opt.num_threads = threads;
     // Milliseconds that threads spin for the next layer before they go to sleep. That has to outlast the moment between two
     // layers, but the usual 20 only heat up the phone, and a warm phone reads slower.
@@ -360,9 +369,10 @@ std::unique_ptr<ncnn::Net> loadNet(const std::string& param, const uint8_t* weig
     net->opt.use_winograd_convolution = !saveMemory;
     net->opt.use_sgemm_convolution = !saveMemory;
     // The shorter load_model(weights) does not tell when memory ran out halfway.
+    const unsigned char* weights = network->model.weights.get();
     ncnn::DataReaderFromMemory reader(weights);
-    if (net->load_param_mem(param.c_str()) != 0 || net->load_model(reader) != 0) return nullptr;
-    return net;
+    if (net->load_param_mem(network->model.param.c_str()) != 0 || net->load_model(reader) != 0) return nullptr;
+    return network;
 }
 
 } // namespace
@@ -389,29 +399,43 @@ float pickBackdrop(const Image& image) {
     return 2 * light > alpha ? 0 : 1;
 }
 
-Status recognize(const Image& image, const Models& models, const Options& options, const std::function<bool()>& isCancelled,
-                 const std::function<void(const std::vector<Quad>&)>& onFound, std::vector<Line>& lines, Timings& timings) {
-    if (std::min(image.width, image.height) < MIN_IMAGE_SIDE) return Status::Ok;
-    double start = now();
+Engine::Engine(Source detectorSource, Source recognizerSource, std::string charset, const Options& options)
+    : options(options), charset(std::move(charset)) {
     // ncnn looks up what the processor can do on first use, which must not happen on two threads at once.
     ncnn::get_cpu_count();
     keepOpenMpRunning();
-    // The recognizer is loaded while the detector runs.
-    auto recognizer = std::async(std::launch::async, [&] { return loadNet(models.recParam, models.recWeights, 1, options.saveMemory); });
-    std::vector<Quad> boxes;
-    {
-        auto detector = loadNet(models.detParam, models.detWeights, options.threads, options.saveMemory);
-        if (!detector) return Status::Failed;
-        Status status = detect(image, *detector, options, isCancelled, boxes);
-        if (status != Status::Ok) return status;
-    }
-    double detected = now();
-    timings.detectMs = detected - start;
-    onFound(likelyLines(boxes));
-    auto net = recognizer.get();
-    if (!net) return Status::Failed;
+    auto start = [&](Source& source, int threads) {
+        return std::async(std::launch::async, [source = std::move(source), threads, saveMemory = options.saveMemory] {
+            return load(source, threads, saveMemory);
+        });
+    };
+    detector = start(detectorSource, options.findThreads);
+    recognizer = start(recognizerSource, 1);
+}
 
-    std::vector<std::string> classes = parseCharset(models.charset);
+Engine::~Engine() = default;
+
+Status Engine::recognize(const Image& image, const std::function<bool()>& isCancelled,
+                         const std::function<void(const std::vector<Quad>&)>& onFound, std::vector<Line>& lines, Timings& timings) {
+    if (std::min(image.width, image.height) < MIN_IMAGE_SIDE) return Status::Ok;
+    double start = now();
+    std::vector<Quad> boxes;
+    double detected;
+    {
+        ncnn::PoolAllocator blobs, workspace;
+        std::unique_ptr<Network> network = detector.get();
+        if (!network) return Status::Failed;
+        Status status = detect(image, network->net, options, isCancelled, blobs, workspace, boxes);
+        if (status != Status::Ok) return status;
+        detected = now();
+        timings.detectMs = detected - start;
+        // Before the memory of the detector is given back, which takes a moment.
+        onFound(likelyLines(boxes));
+    }
+    std::unique_ptr<Network> network = recognizer.get();
+    if (!network) return Status::Failed;
+
+    std::vector<std::string> classes = parseCharset(charset);
     // Longest lines first: one that is left for last would keep a single thread busy while the others have nothing to do.
     std::vector<size_t> order(boxes.size());
     std::iota(order.begin(), order.end(), 0);
@@ -419,9 +443,9 @@ Status recognize(const Image& image, const Models& models, const Options& option
     std::vector<Line> found(boxes.size());
     std::atomic<size_t> next{0};
     std::atomic<bool> failed{false};
-    onThreads(options.threads, [&] {
+    onThreads(options.readThreads, [&] {
         try {
-            LineReader reader(image, *net, classes);
+            LineReader reader(image, network->net, classes);
             for (size_t i; !failed && !isCancelled() && (i = next++) < order.size();) {
                 if (!reader.read(boxes[order[i]], found[order[i]])) failed = true;
             }
