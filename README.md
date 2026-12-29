@@ -42,7 +42,7 @@ and nothing to set up. It waits in the Share menu, shows up when you share an im
 
 - **Text stays where it is.** Select it directly on the photo, also when the photo is tilted.
 - **Private by design.** Everything happens on the phone. Images and text are never saved, logged or sent.
-- **Quick.** Text lights up in about half a second and is ready to copy in about one (measured on a Nothing Phone (3)).
+- **Quick.** Text lights up, ready to copy, in under a second (measured on a Nothing Phone (3)).
 - **Small.** About 10 MB, with the recognition models included.
 - **At home on your phone.** Material 3 Expressive, in the colors of your wallpaper.
 - **Really free.** Open source from top to bottom. No Google Play Services, no ads, no tracking.
