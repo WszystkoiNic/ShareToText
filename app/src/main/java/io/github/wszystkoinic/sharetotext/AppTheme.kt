@@ -9,8 +9,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.platform.LocalContext
 
 @Composable
-fun AppTheme(content: @Composable () -> Unit) {
+fun AppTheme(dark: Boolean = isSystemInDarkTheme(), content: @Composable () -> Unit) {
     val context = LocalContext.current
-    val colors = if (isSystemInDarkTheme()) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+    val colors = if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
     MaterialExpressiveTheme(colorScheme = colors, content = content)
 }

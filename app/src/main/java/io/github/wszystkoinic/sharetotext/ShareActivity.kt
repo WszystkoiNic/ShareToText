@@ -30,11 +30,11 @@ class ShareActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         // Not on first use, so that the photo is already being opened while the screen is set up.
         val model = viewModel
-        // The screen is black in the light theme too.
+        // The screen is black in the light theme too, where some palettes have buttons that are nearly black.
         val bars = SystemBarStyle.dark(Color.TRANSPARENT)
         enableEdgeToEdge(statusBarStyle = bars, navigationBarStyle = bars)
         setContent {
-            AppTheme {
+            AppTheme(dark = true) {
                 PhotoScreen(
                     photo = model.photo,
                     state = model.state,

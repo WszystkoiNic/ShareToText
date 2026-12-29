@@ -141,16 +141,19 @@ fun PhotoScreen(
         }
     }
     if (sheetOpen && done != null) {
-        TextSheet(
-            text = done.text,
-            onCopy = onCopy,
-            onShare = onShare,
-            onCopied = {
-                sheetOpen = false
-                close()
-            },
-            onDismissed = { sheetOpen = false },
-        )
+        // Unlike the photo, the sheet has a background of its own, so it follows the theme of the phone.
+        AppTheme {
+            TextSheet(
+                text = done.text,
+                onCopy = onCopy,
+                onShare = onShare,
+                onCopied = {
+                    sheetOpen = false
+                    close()
+                },
+                onDismissed = { sheetOpen = false },
+            )
+        }
     }
 }
 
