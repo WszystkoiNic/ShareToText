@@ -1,0 +1,5 @@
+Much faster.
+
+* Text lights up as soon as it is found, while it is still being read.
+* Big photos and screenshots are searched in several parts at the same time.
+* Reads some letters made of dots, and text near the right edge of photos that was missed before.

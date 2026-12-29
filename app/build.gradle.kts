@@ -14,8 +14,8 @@ android {
         applicationId = "io.github.wszystkoinic.sharetotext"
         minSdk = 31
         targetSdk = 37
-        versionCode = 4
-        versionName = "1.0.0"
+        versionCode = 5
+        versionName = "1.1.0"
 
         ndk {
             // -Pabi=x86_64 builds for the emulator.
