@@ -98,6 +98,7 @@ For an emulator add `-Pabi=x86_64`.
 |---|---|---|
 | [PP-OCRv6 small](https://github.com/PaddlePaddle/PaddleOCR) | Models that find and read the text | Apache-2.0 |
 | [ncnn](https://github.com/Tencent/ncnn) | Runs the models, built from source | BSD-3-Clause |
+| [LLVM OpenMP](https://openmp.llvm.org) | Spreads that work over the processor cores, comes with the Android NDK | Apache-2.0 with LLVM exception |
 | [Jetpack Compose](https://developer.android.com/compose) and Material 3 | Everything you see | Apache-2.0 |
 | [Material Symbols](https://github.com/google/material-design-icons) | Icons on the buttons | Apache-2.0 |
 
