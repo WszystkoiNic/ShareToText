@@ -40,6 +40,11 @@ constexpr int MAX_LINE_WIDTH = 6400;
 // Unsure lines are read again stretched: condensed letters need more recognition steps.
 constexpr float RETRY_BELOW = 0.93f;
 constexpr float RETRY_STRETCH = 1.5f;
+// Letters made of dots look like rows of zeros until the dots run together. In pixels of the recognizer's input.
+constexpr float DOTS_BLUR = 1.8f;
+// How much of the contrast is left after that. Dots fade more than solid shapes, and a blurred icon can look like a letter.
+// On the test images letters keep up to 0.69 and icons 0.73 or more.
+constexpr float DOTS_FADE = 0.7f;
 
 // Icons and textures tend to be read as one to three unsure letters, so short text has to be surer.
 // On the test images these limits drop all such noise and practically no real text.
@@ -261,6 +266,54 @@ struct Reading {
     std::vector<float> positions;
 };
 
+bool isText(const Line& line) {
+    // Counts characters, not bytes: UTF-8 continuation bytes start with the bits 10.
+    auto letters = std::count_if(line.text.begin(), line.text.end(), [](char c) { return c != ' ' && (c & 0xC0) != 0x80; });
+    return letters > 0 && line.confidence >= (letters <= SHORT_TEXT ? MIN_CONFIDENCE_SHORT : MIN_CONFIDENCE);
+}
+
+// How much the brightness varies in the first columns of a picture.
+double contrast(const ncnn::Mat& picture, int width) {
+    double sum = 0, squares = 0, count = (double)width * picture.h;
+    for (int y = 0; y < picture.h; y++) {
+        const float* green = picture.channel(1).row(y);
+        for (int x = 0; x < width; x++) {
+            sum += green[x];
+            squares += (double)green[x] * green[x];
+        }
+    }
+    return squares / count - (sum / count) * (sum / count);
+}
+
+// Blurs a picture with a bell curve, first along the rows and then along the columns.
+void blur(ncnn::Mat& picture, float sigma) {
+    const int reach = (int)std::ceil(3 * sigma), width = picture.w, height = picture.h;
+    std::vector<float> weights(reach + 1);
+    float sum = 0;
+    for (int i = 0; i <= reach; i++) sum += (i ? 2 : 1) * (weights[i] = std::exp(-i * i / (2 * sigma * sigma)));
+    for (float& weight : weights) weight /= sum;
+    std::vector<float> rows((size_t)width * height);
+    for (int c = 0; c < picture.c; c++) {
+        ncnn::Mat channel = picture.channel(c);
+        for (int y = 0; y < height; y++) {
+            const float* from = channel.row(y);
+            for (int x = 0; x < width; x++) {
+                float& to = rows[(size_t)y * width + x] = weights[0] * from[x];
+                for (int i = 1; i <= reach; i++) to += weights[i] * (from[std::max(x - i, 0)] + from[std::min(x + i, width - 1)]);
+            }
+        }
+        for (int y = 0; y < height; y++) {
+            float* to = channel.row(y);
+            const float* from = &rows[(size_t)y * width];
+            for (int x = 0; x < width; x++) to[x] = weights[0] * from[x];
+            for (int i = 1; i <= reach; i++) {
+                const float *above = &rows[(size_t)std::max(y - i, 0) * width], *below = &rows[(size_t)std::min(y + i, height - 1) * width];
+                for (int x = 0; x < width; x++) to[x] += weights[i] * (above[x] + below[x]);
+            }
+        }
+    }
+}
+
 class LineReader {
 public:
     LineReader(const Image& image, const ncnn::Net& net, const std::vector<std::string>& classes)
@@ -273,25 +326,38 @@ public:
         if (std::min(width, height) < 4) return true;
         const Point* p = quad.p;
         // Only a single narrow character like "1" is taller than wide without being vertical text.
-        if (height < 3 * width && !readBest(quad, line)) return false;
-        if (height < 1.5f * width) return true;
+        bool upright = height < 3 * width;
+        if (upright && !readBest(quad, 1, line)) return false;
         // Vertical text could be turned either way, the surest reading stays.
-        return readBest({{p[1], p[2], p[3], p[0]}}, line) && readBest({{p[3], p[0], p[1], p[2]}}, line);
+        if (height >= 1.5f * width &&
+            !(readBest({{p[1], p[2], p[3], p[0]}}, 1, line) && readBest({{p[3], p[0], p[1], p[2]}}, 1, line))) {
+            return false;
+        }
+        // Stretching has never helped where nothing at all was read.
+        if (line.confidence > 0 && line.confidence < RETRY_BELOW && !readBest(Quad(line.quad), RETRY_STRETCH, line)) return false;
+        return !upright || isText(line) || readDots(quad, line);
     }
 
 private:
-    bool readBest(const Quad& quad, Line& line) {
-        Reading reading, stretched;
-        int width = inputWidth(quad, 1), stretchedWidth = inputWidth(quad, RETRY_STRETCH);
-        if (!readOnce(quad, width, reading)) return false;
-        if (reading.confidence < RETRY_BELOW && stretchedWidth > width) {
-            if (!readOnce(quad, stretchedWidth, stretched)) return false;
-            if (stretched.confidence > reading.confidence) reading = std::move(stretched);
-        }
-        if (reading.confidence > line.confidence) {
-            line = {std::move(reading.text), reading.confidence, quad, std::move(reading.positions)};
-        }
+    // Replaces the line if this reading is surer.
+    bool readBest(const Quad& quad, float stretch, Line& line) {
+        Reading reading;
+        if (!readOnce(quad, inputWidth(quad, stretch), 0, reading)) return false;
+        if (reading.confidence > line.confidence) replace(line, quad, reading);
         return true;
+    }
+
+    // Only for lines that would be dropped otherwise: blurring makes the recognizer sure of itself even where it wipes out
+    // a dot or a comma.
+    bool readDots(const Quad& quad, Line& line) {
+        Reading reading;
+        if (!readOnce(quad, inputWidth(quad, 1), DOTS_BLUR, reading)) return false;
+        if (reading.confidence >= MIN_CONFIDENCE_SHORT) replace(line, quad, reading);
+        return true;
+    }
+
+    static void replace(Line& line, const Quad& quad, Reading& reading) {
+        line = {std::move(reading.text), reading.confidence, quad, std::move(reading.positions)};
     }
 
     static int inputWidth(const Quad& quad, float stretch) {
@@ -299,11 +365,16 @@ private:
         return (int)std::clamp(std::ceil(LINE_HEIGHT * ratio * stretch), 16.f, (float)MAX_LINE_WIDTH);
     }
 
-    bool readOnce(const Quad& quad, int width, Reading& reading) {
+    bool readOnce(const Quad& quad, int width, float blurring, Reading& reading) {
         ncnn::Mat output;
         int paddedWidth = std::max(width, LINE_HEIGHT);
         {
             ncnn::Mat input = recognizerInput(image, quad, width, paddedWidth);
+            if (blurring > 0 && !input.empty()) {
+                double before = contrast(input, width);
+                blur(input, blurring);
+                if (contrast(input, width) > DOTS_FADE * before) return true; // not made of dots
+            }
             ncnn::Extractor extractor = net.create_extractor();
             extractor.set_blob_allocator(&blobs);
             extractor.set_workspace_allocator(&workspace);
@@ -346,12 +417,6 @@ std::vector<std::string> parseCharset(const std::string& charset) {
     }
     classes.push_back(" ");
     return classes;
-}
-
-bool isText(const Line& line) {
-    // Counts characters, not bytes: UTF-8 continuation bytes start with the bits 10.
-    auto letters = std::count_if(line.text.begin(), line.text.end(), [](char c) { return c != ' ' && (c & 0xC0) != 0x80; });
-    return letters > 0 && line.confidence >= (letters <= SHORT_TEXT ? MIN_CONFIDENCE_SHORT : MIN_CONFIDENCE);
 }
 
 // Returns null when the network cannot be loaded.
