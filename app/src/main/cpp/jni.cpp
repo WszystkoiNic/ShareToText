@@ -27,7 +27,6 @@ Asset openAsset(AAssetManager* assets, const char* path) {
     return asset;
 }
 
-
 std::string text(const Asset& asset) {
     return {static_cast<const char*>(AAsset_getBuffer(asset.get())), static_cast<size_t>(AAsset_getLength64(asset.get()))};
 }
@@ -43,7 +42,12 @@ public:
         if (AndroidBitmap_lockPixels(env, bitmap, &pixels) != ANDROID_BITMAP_RESULT_SUCCESS) pixels = nullptr;
     }
     ~PixelLock() {
-        if (pixels) AndroidBitmap_unlockPixels(env, bitmap);
+        if (!pixels) return;
+        // JNI must not be used while a Java exception is on its way, so it has to wait.
+        jthrowable pending = env->ExceptionOccurred();
+        if (pending) env->ExceptionClear();
+        AndroidBitmap_unlockPixels(env, bitmap);
+        if (pending) env->Throw(pending);
     }
     PixelLock(const PixelLock&) = delete;
     PixelLock& operator=(const PixelLock&) = delete;
