@@ -33,7 +33,7 @@ constexpr float DETECTOR_MIN_SHORT_SIDE = 995;
 constexpr int DETECTOR_STRIDE = 32;
 // Thinner images hold no readable text, but padded to the detector's stride they could take a huge amount of memory.
 constexpr int MIN_IMAGE_SIDE = 16;
-constexpr int TILE_OVERLAP = 192;
+constexpr int TILE_OVERLAP = 128;
 
 constexpr int LINE_HEIGHT = 48;
 constexpr int MAX_LINE_WIDTH = 6400;
