@@ -1,13 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package io.github.wszystkoinic.sharetotext
 
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationState
 import androidx.compose.animation.core.DecayAnimationSpec
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.VectorConverter
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.animateDecay
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.rememberSplineBasedDecay
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -24,6 +27,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -31,6 +35,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.geometry.Offset
@@ -63,6 +68,7 @@ import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import kotlin.math.pow
 import kotlin.math.roundToInt
@@ -73,6 +79,9 @@ private val SHINE = Color.White.copy(alpha = 0.55f)
 
 /** Width of the light that sweeps over the photo, as a part of its diagonal. */
 private const val SHINE_WIDTH = 0.35f
+
+/** How long it takes until the lights of a glance have given way to those of the full search. */
+private const val LIGHTS_CHANGE_MS = 300
 
 /** Space around a line of text, as a part of its height. */
 const val TEXT_MARGIN = 0.12f
@@ -125,13 +134,15 @@ fun PhotoView(
     val position = remember(viewport) { PhotoPosition(viewport, scope, decay) }
     val haptic = LocalHapticFeedback.current
     // Not keys of pointerInput: a finger that is moving the photo must not lose it when the text appears.
+    val currentLines by rememberUpdatedState(lines)
     val currentWords by rememberUpdatedState(words)
     val stillReading by rememberUpdatedState(isReading)
     val currentSelection by rememberUpdatedState(selection)
     val currentOnSelect by rememberUpdatedState(onSelect)
     var selecting by remember { mutableStateOf(false) }
     var magnified by remember { mutableStateOf(Offset.Unspecified) }
-    val textShapes = remember(lines) { lines.map(::roundedPath) }
+    val lights = remember { Lights(lines) }
+    LaunchedEffect(Unit) { snapshotFlow { currentLines }.drop(1).collect(lights::changeTo) }
     val selected = remember(words, selection) { selection?.let(words::within).orEmpty() }
     val selectedShapes = remember(selected) { selected.outlines().map(::roundedPath) }
     // Halfway between the dark and the light shade of the theme color, which stands out on dark and on light photos.
@@ -200,7 +211,7 @@ fun PhotoView(
             drawImage(photo.image)
         }
     }
-    if (lines.isNotEmpty()) {
+    if (lights.areOn) {
         // A layer of its own, so that the text can be cut out of the darkness without cutting the photo.
         val layer = Modifier.graphicsLayer {
             compositingStrategy = CompositingStrategy.Offscreen
@@ -216,7 +227,7 @@ fun PhotoView(
                 } else {
                     drawRect(DIM, size = area)
                 }
-                textShapes.forEach { drawPath(it, Color.Black, blendMode = BlendMode.Clear) }
+                lights.forEach { shape, brightness -> drawPath(shape, Color.Black, brightness, blendMode = BlendMode.DstOut) }
                 selectedShapes.forEach { drawPath(it, selectionColor) }
                 if (reveal() < 1) {
                     val shine = listOf(Color.Transparent, SHINE, Color.Transparent)
@@ -237,6 +248,37 @@ fun PhotoView(
                 Text(stringResource(R.string.copy))
             }
         }
+    }
+}
+
+/** The outlines of the text that is lit up. More and better ones take over without a flicker where both are. */
+@Stable
+private class Lights(lines: List<FloatArray>) {
+    private var current by mutableStateOf(lines.map(::roundedPath))
+    private var next by mutableStateOf(emptyList<Path>())
+    private val change = Animatable(0f)
+
+    val areOn get() = current.isNotEmpty()
+
+    /** Without any [lines] the old ones stay, because it is the whole layer that fades out then. */
+    suspend fun changeTo(lines: List<FloatArray>) {
+        if (lines.isEmpty()) return
+        val shapes = lines.map(::roundedPath)
+        // The very first ones are uncovered by the light that sweeps over the photo.
+        if (areOn) {
+            change.snapTo(0f)
+            next = shapes
+            change.animateTo(1f, tween(LIGHTS_CHANGE_MS, easing = LinearEasing))
+        }
+        current = shapes
+        next = emptyList()
+    }
+
+    /** The new ones get bright first and the old ones go dark after that. At the same time, the text in both would dim. */
+    fun forEach(draw: (Path, brightness: Float) -> Unit) {
+        val progress = if (next.isEmpty()) 0f else 2 * change.value
+        next.forEach { draw(it, progress.coerceAtMost(1f)) }
+        current.forEach { draw(it, (2 - progress).coerceAtMost(1f)) }
     }
 }
 

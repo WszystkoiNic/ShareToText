@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <future>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -71,7 +73,7 @@ enum class Status { Ok, Cancelled, Failed };
 float pickBackdrop(const Image& image);
 
 // Reads one image. Its models are loaded in the background from the moment it is created, so that they can be ready by the
-// time the image is.
+// time the image is. glance() and recognize() may run at the same time.
 class Engine {
 public:
     using Source = std::function<Model()>;
@@ -82,6 +84,14 @@ public:
     // Waits for models that are still being loaded.
     ~Engine();
 
+    // Whether glance() has cores and memory to spare, and enough of a head start on recognize() to be of any use.
+    bool canGlance() const { return options.tilesAtOnce > 1; }
+
+    // Finds the bigger text by searching the image in a low resolution, which is several times faster. A copy with fewer
+    // pixels will do as well. Returns the same kind of places as onFound gets below, in pixels of the image given here.
+    // Gives up, with none, once recognize() has found the text.
+    std::vector<Quad> glance(const Image& image, const std::function<bool()>& isCancelled);
+
     // To be called once. Lines come back unordered. isCancelled is polled from several threads. onFound gets the places that
     // look like lines of text as soon as they are known, long before they are read. It is called once, on the calling thread.
     // Short lines are missing there, and a few places turn out to hold no text.
@@ -91,7 +101,14 @@ public:
 private:
     Options options;
     std::string charset;
-    std::future<std::unique_ptr<Network>> detector, recognizer;
+    using Loading = std::shared_future<std::shared_ptr<Network>>;
+    // Returns the detector as it is being loaded, or nothing when recognize() has given it back.
+    Loading detectorLoading();
+
+    std::mutex detectorLock;
+    Loading detector;
+    std::future<std::shared_ptr<Network>> recognizer;
+    std::atomic<bool> isFound{false};
 };
 
 } // namespace ocr

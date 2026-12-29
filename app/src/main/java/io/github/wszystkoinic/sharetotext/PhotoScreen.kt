@@ -64,10 +64,11 @@ fun PhotoScreen(
     val shown = rememberProgress()
     val photoShown = rememberProgress()
     val reveal = rememberProgress()
-    // The same shapes before and after reading, so nobody sees when one takes over from the other.
+    // The same shapes before and after reading, apart from what a glance at the photo has missed.
     val lines = remember(done, found) { done?.words?.outlines() ?: found }
     // What looked like text may turn out to be none.
-    val lit = animateFloatAsState(if (state is OcrState.Message) 0f else 1f)
+    val isMistake = state is OcrState.Message || (lines.isEmpty() && reveal.value > 0)
+    val lit = animateFloatAsState(if (isMistake) 0f else 1f)
     LaunchedEffect(Unit) { shown.animateTo(1f, tween(FADE_MS)) }
     LaunchedEffect(photo != null) { if (photo != null) photoShown.animateTo(1f, tween(2 * FADE_MS, easing = LinearOutSlowInEasing)) }
     LaunchedEffect(lines.isNotEmpty()) { if (lines.isNotEmpty()) reveal.animateTo(1f, tween(REVEAL_MS)) }

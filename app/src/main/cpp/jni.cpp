@@ -6,6 +6,7 @@
 #include <malloc.h>
 
 #include <exception>
+#include <functional>
 #include <memory>
 #include <new>
 #include <stdexcept>
@@ -34,6 +35,10 @@ std::string text(const Asset& asset) {
 ocr::Model openModel(AAssetManager* assets, const char* param, const char* weights) {
     std::shared_ptr<AAsset> asset = openAsset(assets, weights);
     return {text(openAsset(assets, param)), {asset, static_cast<const uint8_t*>(AAsset_getBuffer(asset.get()))}};
+}
+
+std::function<bool()> isSet(const uint8_t* flag) {
+    return [flag] { return __atomic_load_n(flag, __ATOMIC_RELAXED) != 0; };
 }
 
 class PixelLock {
@@ -92,19 +97,23 @@ jobjectArray toJava(JNIEnv* env, const std::vector<ocr::Line>& lines) {
     return result;
 }
 
-// Passes the places on to FoundListener.onFound() as one array, 8 numbers for each.
-void tellFound(JNIEnv* env, jobject listener, const std::vector<ocr::Quad>& places) {
+// One array with 8 numbers for each place. Null, with a Java exception, when there is no memory left for it.
+jfloatArray toJava(JNIEnv* env, const std::vector<ocr::Quad>& places) {
     std::vector<float> corners;
     for (const ocr::Quad& quad : places) {
         for (ocr::Point p : quad.p) corners.insert(corners.end(), {p.x, p.y});
     }
+    jfloatArray array = env->NewFloatArray(static_cast<jsize>(corners.size()));
+    if (array) env->SetFloatArrayRegion(array, 0, static_cast<jsize>(corners.size()), corners.data());
+    return array;
+}
+
+// Passes the places on to FoundListener.onFound().
+void tellFound(JNIEnv* env, jobject listener, const std::vector<ocr::Quad>& places) {
     jclass type = env->GetObjectClass(listener);
     jmethodID onFound = env->GetMethodID(type, "onFound", "([F)V");
-    jfloatArray array = onFound ? env->NewFloatArray(static_cast<jsize>(corners.size())) : nullptr;
-    if (array) {
-        env->SetFloatArrayRegion(array, 0, static_cast<jsize>(corners.size()), corners.data());
-        env->CallVoidMethod(listener, onFound, array);
-    }
+    jfloatArray array = onFound ? toJava(env, places) : nullptr;
+    if (array) env->CallVoidMethod(listener, onFound, array);
     // JNI must not be used any further then. The Java exception stays and reaches the caller.
     if (env->ExceptionCheck()) throw std::runtime_error("onFound");
     env->DeleteLocalRef(array);
@@ -155,6 +164,32 @@ extern "C" JNIEXPORT void JNICALL Java_io_github_wszystkoinic_sharetotext_Native
     delete reinterpret_cast<ocr::Engine*>(engine);
 }
 
+extern "C" JNIEXPORT jboolean JNICALL
+Java_io_github_wszystkoinic_sharetotext_NativeOcr_canGlance(JNIEnv*, jobject, jlong engine) {
+    return engine && reinterpret_cast<ocr::Engine*>(engine)->canGlance();
+}
+
+// Returns null when it does not work out, which is no reason to give up on the image.
+extern "C" JNIEXPORT jfloatArray JNICALL
+Java_io_github_wszystkoinic_sharetotext_NativeOcr_glance(JNIEnv* env, jobject, jlong engine, jobject bitmap, jboolean onWhite,
+                                                         jobject cancelFlag) {
+    try {
+        AndroidBitmapInfo info;
+        auto* cancelled = static_cast<const uint8_t*>(env->GetDirectBufferAddress(cancelFlag));
+        if (!cancelled || AndroidBitmap_getInfo(env, bitmap, &info) != ANDROID_BITMAP_RESULT_SUCCESS ||
+            info.format != ANDROID_BITMAP_FORMAT_RGBA_8888) {
+            return nullptr;
+        }
+        PixelLock lock(env, bitmap);
+        if (!lock.pixels) return nullptr;
+        ocr::Image image{static_cast<const uint8_t*>(lock.pixels), static_cast<int>(info.width),
+                         static_cast<int>(info.height), info.stride, onWhite ? 1.f : 0.f};
+        return toJava(env, reinterpret_cast<ocr::Engine*>(engine)->glance(image, isSet(cancelled)));
+    } catch (const std::exception&) {
+        return nullptr;
+    }
+}
+
 // Returns null when cancelled.
 extern "C" JNIEXPORT jobjectArray JNICALL
 Java_io_github_wszystkoinic_sharetotext_NativeOcr_recognize(JNIEnv* env, jobject, jlong engine, jobject bitmap,
@@ -177,7 +212,7 @@ Java_io_github_wszystkoinic_sharetotext_NativeOcr_recognize(JNIEnv* env, jobject
             ocr::Image image{static_cast<const uint8_t*>(lock.pixels), static_cast<int>(info.width),
                              static_cast<int>(info.height), info.stride, onWhite ? 1.f : 0.f};
             status = reinterpret_cast<ocr::Engine*>(engine)->recognize(
-                image, [&] { return __atomic_load_n(cancelled, __ATOMIC_RELAXED) != 0; },
+                image, isSet(cancelled),
                 [&](const std::vector<ocr::Quad>& places) { tellFound(env, listener, places); }, lines, timings);
         }
         if (status == ocr::Status::Cancelled) return nullptr;

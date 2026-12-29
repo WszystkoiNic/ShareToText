@@ -50,6 +50,16 @@ internal object NativeOcr {
     /** Frees everything that [start] took. */
     external fun stop(engine: Long)
 
+    /** Whether [glance] is worth calling for the image that [start] was told about: not without cores and memory to spare. */
+    external fun canGlance(engine: Long): Boolean
+
+    /**
+     * Blocks for a moment to find the bigger text, while [recognize] is still searching for all of it on another thread. Takes
+     * the same image or a smaller copy. The result is like that of [FoundListener], in pixels of [bitmap], and null if
+     * something went wrong.
+     */
+    external fun glance(engine: Long, bitmap: Bitmap, onWhite: Boolean, cancelFlag: ByteBuffer): FloatArray?
+
     /**
      * Blocks until the image is read. Works once for each [engine]. [bitmap] must be a software ARGB_8888 bitmap. [onWhite] tells what is behind its
      * transparent parts: white, or black like the screen. Setting the first byte of the direct buffer [cancelFlag] from
